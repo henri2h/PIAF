@@ -19,9 +19,11 @@ const TAP_TIMEOUT: Duration = Duration::from_millis(90);
 const TAP_FLASH: Duration = Duration::from_millis(160);
 const LONG_PRESS_DELAY: Duration = Duration::from_millis(350);
 const LONG_PRESS_HIGHLIGHT: Duration = Duration::from_millis(500);
-/// Layers grow with nesting depth: the sliding row is lifted above the
-/// panels' icons (nested deeper than its background).
-const ROW_LAYER: i16 = 2;
+/// Layers grow by one per nesting level: the sliding row is lifted above
+/// the panels' icons, nested 4 levels deeper than the panels.
+const ROW_LAYER: i16 = 8;
+/// From the row's edge to a panel's icon, so it shows as soon as the row slides.
+const PANEL_PADDING: f32 = 24.;
 /// Fade of the colour flash confirming a committed swipe.
 const COMMIT_FLASH_MS: u64 = 450;
 
@@ -121,6 +123,12 @@ impl RowInteraction {
             }
             pressed.set(false);
             long_pressed.set(true);
+            // The menu has the rest of this touch: no scroll, swipe nor tap.
+            *this.press_consumed.write_unchecked() = true;
+            this.swipe.cancel();
+            if let Some(mut scroll) = this.scroll {
+                scroll.release_touch();
+            }
             haptics::play(Haptic::HeavyClick);
             on_menu(false);
             timer(LONG_PRESS_HIGHLIGHT).await;
@@ -170,10 +178,37 @@ impl RowInteraction {
         let past_commit = offset.abs() > SWIPE.commit;
         let icon_size = if past_commit { 26. } else { 22. };
 
-        // Absolute so the row draws over the panels instead of sharing their
-        // height. No negative layer for them: the page's background would
-        // paint over it.
-        let action_panels = rect()
+        let (panel_bg, align, padding, action) = if reveal_recontact {
+            (
+                c.primary,
+                Alignment::Start,
+                Gaps::new(0., 0., 0., PANEL_PADDING),
+                swipe_action(
+                    freya_icons::lucide::user_check(),
+                    "Recontact",
+                    icon_size,
+                    c.on_primary,
+                ),
+            )
+        } else {
+            (
+                c.surface_container_high,
+                Alignment::End,
+                Gaps::new(0., PANEL_PADDING, 0., 0.),
+                swipe_action(
+                    freya_icons::lucide::archive(),
+                    "Archive",
+                    icon_size,
+                    c.on_surface,
+                ),
+            )
+        };
+        // The revealed side's panel only: the other's colour would show along
+        // the clipped edge. Absolute so the row draws over it instead of
+        // sharing its height. No negative layer: the page's background would
+        // paint over it. 1px short of the row's edges, which would show a
+        // line of its colour through their antialiasing.
+        let action_panel = rect()
             .position(
                 Position::new_absolute()
                     .top(0.)
@@ -183,37 +218,17 @@ impl RowInteraction {
             )
             .width(Size::fill())
             .height(Size::fill())
-            .horizontal()
-            .content(Content::Flex)
+            .padding(Gaps::new(1., 0., 1., 0.))
             .child(
                 rect()
-                    .width(Size::flex(1.0))
+                    .width(Size::fill())
                     .height(Size::fill())
-                    .background(c.primary)
-                    .center()
-                    .maybe_child(reveal_recontact.then(|| {
-                        swipe_action(
-                            freya_icons::lucide::user_check(),
-                            "Recontact",
-                            icon_size,
-                            c.on_primary,
-                        )
-                    })),
-            )
-            .child(
-                rect()
-                    .width(Size::flex(1.0))
-                    .height(Size::fill())
-                    .background(c.surface_container_high)
-                    .center()
-                    .maybe_child(reveal_archive.then(|| {
-                        swipe_action(
-                            freya_icons::lucide::archive(),
-                            "Archive",
-                            icon_size,
-                            c.on_surface,
-                        )
-                    })),
+                    .background(panel_bg)
+                    .horizontal()
+                    .main_align(align)
+                    .cross_align(Alignment::Center)
+                    .padding(padding)
+                    .child(action),
             );
 
         let shifted = rect()
@@ -308,7 +323,7 @@ impl RowInteraction {
                     // Hidden at rest: fully covered by the row. An empty rect
                     // keeps the row's index, or revealing remounts it.
                     .child(if reveal_recontact || reveal_archive {
-                        action_panels.into_element()
+                        action_panel.into_element()
                     } else {
                         rect().into_element()
                     })

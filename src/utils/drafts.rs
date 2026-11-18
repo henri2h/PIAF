@@ -29,6 +29,15 @@ pub async fn load() {
     *DRAFTS.lock().unwrap() = map;
 }
 
+/// The draft's key: the room id, or the room and a thread root (a thread's
+/// draft is its own, and never shows in the room list).
+pub fn key(room_id: &str, thread_root: Option<&str>) -> String {
+    match thread_root {
+        Some(root) => format!("{room_id}|{root}"),
+        None => room_id.to_string(),
+    }
+}
+
 pub fn get(room_id: &str) -> Option<String> {
     DRAFTS.lock().unwrap().get(room_id).cloned()
 }
@@ -80,7 +89,13 @@ async fn persist() {
 
 #[cfg(test)]
 mod tests {
-    use super::preview_of;
+    use super::{key, preview_of};
+
+    #[test]
+    fn thread_drafts_have_their_own_key() {
+        assert_eq!(key("!r:x", None), "!r:x");
+        assert_eq!(key("!r:x", Some("$t")), "!r:x|$t");
+    }
 
     #[test]
     fn preview_is_first_line_trimmed() {

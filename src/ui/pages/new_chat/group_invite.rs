@@ -2,7 +2,7 @@ use freya::prelude::*;
 
 use crate::ui::components::picked_users;
 
-use crate::ui::components::IconButton;
+use crate::ui::components::{IconButton, slot};
 
 use crate::{
     Route,
@@ -64,7 +64,7 @@ impl Component for NewGroup {
                     }),
             )
             // Invited users chips
-            .maybe_child(has_invitees.then(|| {
+            .child(slot(has_invitees.then(|| {
                 picked_users(
                     &invitees,
                     move |user_id| {
@@ -75,7 +75,8 @@ impl Component for NewGroup {
                     },
                     c,
                 )
-            }))
+                .into_element()
+            })))
             // Search results / spinner / suggestions
             .child(if is_searching {
                 rect()

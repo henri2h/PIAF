@@ -7,9 +7,6 @@ use super::use_color_transition;
 
 use crate::ui::components::IconButton;
 
-use crate::utils::avatars::AvatarSource;
-
-use crate::ui::components::Avatar;
 use crate::utils::insets::status_bar_inset;
 use crate::utils::use_app_colors;
 
@@ -30,6 +27,8 @@ pub enum TopAppBarTitle {
         name: String,
         room_id: String,
         color: (u8, u8, u8),
+        /// A line under the name ("12 members", "Ann is typing…").
+        subtitle: Option<String>,
         /// Tapping the avatar and name (opens the room's info).
         on_press: Option<Arc<dyn Fn()>>,
     },
@@ -43,14 +42,16 @@ impl PartialEq for TopAppBarTitle {
                 Self::Room {
                     name: a,
                     room_id: ra,
+                    subtitle: sa,
                     ..
                 },
                 Self::Room {
                     name: b,
                     room_id: rb,
+                    subtitle: sb,
                     ..
                 },
-            ) => a == b && ra == rb,
+            ) => a == b && ra == rb && sa == sb,
             _ => false,
         }
     }
@@ -190,7 +191,8 @@ impl Component for TopAppBar {
             TopAppBarTitle::Room {
                 name,
                 room_id,
-                color,
+                color: _,
+                subtitle,
                 on_press,
             } => {
                 let title = rect()
@@ -199,21 +201,30 @@ impl Component for TopAppBar {
                     .spacing(10.)
                     .padding(Gaps::new(6., 8., 6., 4.))
                     .cross_align(Alignment::Center)
-                    .child(Avatar {
-                        size: 36.,
-                        source: Some(AvatarSource::Room(room_id.clone())),
-                        name: name.clone(),
-                        color,
-                    })
+                    .child(super::room_avatar_of(&room_id, &name, 36., c.surface))
                     .child(
-                        label()
+                        rect()
+                            .vertical()
                             .width(Size::flex(1.))
-                            .text(name)
-                            .max_lines(1)
-                            .text_overflow(TextOverflow::Ellipsis)
-                            .font_size(18.)
-                            .font_weight(FontWeight::MEDIUM)
-                            .color(c.on_surface),
+                            .child(
+                                label()
+                                    .width(Size::fill())
+                                    .text(name)
+                                    .max_lines(1)
+                                    .text_overflow(TextOverflow::Ellipsis)
+                                    .font_size(18.)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .color(c.on_surface),
+                            )
+                            .maybe_child(subtitle.map(|subtitle| {
+                                label()
+                                    .width(Size::fill())
+                                    .text(subtitle)
+                                    .max_lines(1)
+                                    .text_overflow(TextOverflow::Ellipsis)
+                                    .font_size(13.)
+                                    .color(c.on_surface_variant)
+                            })),
                     );
                 match on_press {
                     Some(on_press) => title

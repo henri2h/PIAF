@@ -35,6 +35,15 @@ fn open_room(room_id: String) {
     let _ = RouterContext::get().push(Route::RoomPage { room_id });
 }
 
+/// Opens the thread of `thread_root` after a tap. Wide mode shows it in the
+/// right panel, in place of the room (`ActiveRoomPanel` follows the route).
+pub fn open_thread(room_id: String, thread_root: String) {
+    push(Route::ThreadPage {
+        room_id,
+        thread_root,
+    });
+}
+
 /// Opens a room scrolled to `event_id`.
 pub fn navigate_to_room_at_event(room_id: String, event_id: String) {
     let _ = FOCUS_EVENT_TX

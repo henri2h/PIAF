@@ -2,7 +2,7 @@ use freya::prelude::*;
 
 use crate::Route;
 use crate::app::navigation::push;
-use crate::ui::components::{M3ListItem, TopAppBar, TopAppBarTitle};
+use crate::ui::components::{ListItem, TopAppBar, TopAppBarTitle};
 use crate::utils::use_app_colors;
 
 /// Android "More" tab: the places that are not the inbox.
@@ -12,13 +12,12 @@ pub struct MorePage;
 impl Component for MorePage {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
-        let row = |icon: bytes::Bytes, title: &str, subtitle: &str, route: Route| M3ListItem {
-            icon,
-            item_label: title.to_string(),
-            sublabel: Some(subtitle.to_string()),
-            icon_color: c.on_surface_variant,
-            destructive: false,
-            on_press: EventHandler::new(move |_| push(route.clone())),
+        let row = |icon: bytes::Bytes, title: &str, subtitle: &str, route: Route| {
+            ListItem::new(title)
+                .icon(icon, c.on_surface_variant)
+                .supporting(subtitle)
+                .chevron()
+                .on_press(move |_| push(route.clone()))
         };
 
         rect()
@@ -63,6 +62,12 @@ impl Component for MorePage {
                                 "Archived",
                                 "Rooms you are done with",
                                 Route::ArchivedPage,
+                            ))
+                            .child(row(
+                                freya_icons::lucide::arrow_down_to_line(),
+                                "Low priority",
+                                "Rooms you moved down",
+                                Route::LowPriorityPage,
                             )),
                     ),
             )

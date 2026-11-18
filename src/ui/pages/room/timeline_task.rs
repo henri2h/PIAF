@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use eyeball_im::VectorDiff;
 use futures::StreamExt;
-use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+use matrix_sdk::room::Receipts;
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
 use matrix_sdk_ui::timeline::{
-    RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId,
-    TimelineFocus, TimelineItem, TimelineReadReceiptTracking,
+    EmbeddedEvent, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode,
+    TimelineEventItemId, TimelineFocus, TimelineItem, TimelineReadReceiptTracking,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -21,6 +21,27 @@ const PAGE_SIZE: u16 = 20;
 /// holds a couple of events and a gap, so every page is a network request).
 const FIRST_PAGE_SIZE: u16 = 40;
 const FOCUS_CONTEXT_EVENTS: u16 = 50;
+
+/// What a timeline shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum TimelineMode {
+    /// The room's latest messages; threaded replies are hidden (their root
+    /// shows a summary).
+    Live,
+    /// Around this event (a search result, a bookmark).
+    Event(String),
+    /// The thread of this root event: the root, then its replies.
+    Thread(String),
+}
+
+impl TimelineMode {
+    pub fn thread_root(&self) -> Option<&str> {
+        match self {
+            Self::Thread(root) => Some(root),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(super) enum MsgAction {
@@ -55,8 +76,15 @@ impl MsgAction {
     }
 }
 
-/// First snapshot: `(room name, is_dm, items)`.
-pub(super) type TimelineInit = (String, bool, Vec<Arc<TimelineItem>>);
+/// First snapshot of a timeline.
+pub(super) struct TimelineInit {
+    pub name: String,
+    pub is_dm: bool,
+    /// The room has messages the user hasn't read: the read marker may be
+    /// further back than the first items.
+    pub has_unread: bool,
+    pub items: Vec<Arc<TimelineItem>>,
+}
 
 /// UI-side handle to a running timeline task. Dropping all clones stops it.
 #[derive(Clone)]
@@ -98,6 +126,8 @@ pub(super) struct TimelineEvents {
     pub page_done: UnboundedReceiver<bool>,
     /// An action that failed, said for the user ("Couldn't delete the message").
     pub errors: UnboundedReceiver<&'static str>,
+    /// Latest replies of threads whose summary came without one: (root, reply).
+    pub thread_latest: UnboundedReceiver<(String, EmbeddedEvent)>,
 }
 
 /// The task's ends of the channels.
@@ -109,11 +139,12 @@ struct TaskIo {
     typing: UnboundedSender<Vec<String>>,
     page_done: UnboundedSender<bool>,
     errors: UnboundedSender<&'static str>,
+    thread_latest: UnboundedSender<(String, EmbeddedEvent)>,
 }
 
 pub(super) fn spawn_timeline(
     room_id: String,
-    focus_event_id: Option<String>,
+    mode: TimelineMode,
 ) -> (TimelineHandle, TimelineEvents) {
     let (page_tx, pages) = unbounded_channel();
     let (action_tx, actions) = unbounded_channel();
@@ -121,6 +152,7 @@ pub(super) fn spawn_timeline(
     let (typing_tx, typing) = unbounded_channel();
     let (page_done_tx, page_done) = unbounded_channel();
     let (error_tx, errors) = unbounded_channel();
+    let (thread_latest_tx, thread_latest) = unbounded_channel();
     let (init_tx, init) = futures::channel::oneshot::channel();
 
     let io = TaskIo {
@@ -131,8 +163,9 @@ pub(super) fn spawn_timeline(
         typing: typing_tx,
         page_done: page_done_tx,
         errors: error_tx,
+        thread_latest: thread_latest_tx,
     };
-    tokio::task::spawn(run(room_id, focus_event_id, io));
+    tokio::task::spawn(run(room_id, mode, io));
 
     let handle = TimelineHandle {
         page_tx: Arc::new(page_tx),
@@ -144,11 +177,12 @@ pub(super) fn spawn_timeline(
         typing,
         page_done,
         errors,
+        thread_latest,
     };
     (handle, events)
 }
 
-async fn run(room_id: String, focus_event_id: Option<String>, mut io: TaskIo) {
+async fn run(room_id: String, mode: TimelineMode, mut io: TaskIo) {
     use crate::logging::PERF;
     let started = std::time::Instant::now();
     let Some(room) = get_room(&room_id) else {
@@ -162,21 +196,23 @@ async fn run(room_id: String, focus_event_id: Option<String>, mut io: TaskIo) {
     let dm = room.is_dm();
     tracing::debug!(target: PERF, ms = started.elapsed().as_millis() as u64, "timeline: room name");
 
-    let mut builder = room
+    let Some(focus) = timeline_focus(&mode) else {
+        return;
+    };
+    let builder = room
         .timeline_builder()
-        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents);
-    if let Some(eid) = focus_event_id.and_then(|s| OwnedEventId::try_from(s).ok()) {
-        builder = builder.with_focus(TimelineFocus::Event {
-            target: eid,
-            num_context_events: FOCUS_CONTEXT_EVENTS,
-            thread_mode: TimelineEventFocusThreadMode::Automatic {
-                hide_threaded_events: false,
-            },
-        });
-    }
+        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+        .with_focus(focus);
 
+    let has_unread =
+        room.num_unread_messages() > 0 || room.unread_notification_counts().notification_count > 0;
     let Ok(timeline) = builder.build().await else {
-        let _ = io.init.send((name, dm, vec![]));
+        let _ = io.init.send(TimelineInit {
+            name,
+            is_dm: dm,
+            has_unread,
+            items: vec![],
+        });
         return;
     };
     tracing::debug!(target: PERF, ms = started.elapsed().as_millis() as u64, "timeline: built");
@@ -188,7 +224,14 @@ async fn run(room_id: String, focus_event_id: Option<String>, mut io: TaskIo) {
     let mut tl_items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
     let mut replies = ReplyDetails::default();
     replies.fetch_missing(&timeline, &tl_items);
-    let _ = io.init.send((name, dm, tl_items.clone()));
+    let mut threads = ThreadLatest::default();
+    threads.fetch_missing(&timeline, &tl_items, &io.thread_latest);
+    let _ = io.init.send(TimelineInit {
+        name,
+        is_dm: dm,
+        has_unread,
+        items: tl_items.clone(),
+    });
     tracing::debug!(target: PERF, ms = started.elapsed().as_millis() as u64, "timeline: init sent");
 
     let mut first_page = true;
@@ -217,12 +260,13 @@ async fn run(room_id: String, focus_event_id: Option<String>, mut io: TaskIo) {
                     // Beside the loop: a send's local echo must not queue behind
                     // a round trip.
                     let (timeline, room, errors) = (timeline.clone(), room.clone(), io.errors.clone());
+                    let mode = mode.clone();
                     tokio::spawn(async move {
-                        if let Err(message) = run_action(&timeline, &room, action).await {
+                        if let Err(message) = run_action(&timeline, &room, &mode, action).await {
                             let _ = errors.send(message);
                         }
                     });
-                } else if let Err(message) = run_action(&timeline, &room, action).await {
+                } else if let Err(message) = run_action(&timeline, &room, &mode, action).await {
                     let _ = io.errors.send(message);
                 }
             }
@@ -236,6 +280,7 @@ async fn run(room_id: String, focus_event_id: Option<String>, mut io: TaskIo) {
                 tracing::debug!(target: crate::logging::PERF, diffs = diffs.len(), items = tl_items.len(), "timeline update");
                 for diff in diffs { apply_diff(&mut tl_items, diff); }
                 replies.fetch_missing(&timeline, &tl_items);
+                threads.fetch_missing(&timeline, &tl_items, &io.thread_latest);
                 let _ = io.updates.send(tl_items.clone());
             }
         }
@@ -244,16 +289,32 @@ async fn run(room_id: String, focus_event_id: Option<String>, mut io: TaskIo) {
     let _ = room.typing_notice(false).await;
 }
 
+/// The SDK focus for `mode`; `None` for an unparsable event id.
+fn timeline_focus(mode: &TimelineMode) -> Option<TimelineFocus> {
+    let event_id = |s: &str| OwnedEventId::try_from(s).ok();
+    Some(match mode {
+        // Threads open in their own timeline (`Thread`), like Element.
+        TimelineMode::Live => TimelineFocus::Live {
+            hide_threaded_events: true,
+        },
+        TimelineMode::Event(target) => TimelineFocus::Event {
+            target: event_id(target)?,
+            num_context_events: FOCUS_CONTEXT_EVENTS,
+            thread_mode: TimelineEventFocusThreadMode::Automatic {
+                hide_threaded_events: true,
+            },
+        },
+        TimelineMode::Thread(root) => TimelineFocus::Thread {
+            root_event_id: event_id(root)?,
+        },
+    })
+}
+
 /// Display names of `users` in `room`, else their localpart.
 async fn member_names(room: &matrix_sdk::Room, users: Vec<OwnedUserId>) -> Vec<String> {
     let mut names = Vec::with_capacity(users.len());
     for uid in users {
-        let member = room.get_member_no_sync(&uid).await.ok().flatten();
-        names.push(
-            member
-                .and_then(|m| m.display_name().map(str::to_string))
-                .unwrap_or_else(|| uid.localpart().to_string()),
-        );
+        names.push(crate::utils::matrix::member_name(room, &uid).await);
     }
     names
 }
@@ -295,10 +356,93 @@ impl ReplyDetails {
     }
 }
 
+/// Thread roots whose summary has no latest reply (the SDK couldn't load
+/// it): fetched once per reply count, from the thread's relations.
+#[derive(Default)]
+struct ThreadLatest {
+    requested: HashSet<(OwnedEventId, u32)>,
+}
+
+impl ThreadLatest {
+    fn fetch_missing(
+        &mut self,
+        timeline: &Arc<Timeline>,
+        items: &[Arc<TimelineItem>],
+        out: &UnboundedSender<(String, EmbeddedEvent)>,
+    ) {
+        for item in items {
+            let Some(event) = item.as_event() else {
+                continue;
+            };
+            let Some(summary) = event
+                .content()
+                .as_msglike()
+                .and_then(|m| m.thread_summary.as_ref())
+            else {
+                continue;
+            };
+            let Some(root) = event.event_id() else {
+                continue;
+            };
+            if !matches!(summary.latest_event, TimelineDetails::Unavailable)
+                || summary.num_replies == 0
+                || !self
+                    .requested
+                    .insert((root.to_owned(), summary.num_replies))
+            {
+                continue;
+            }
+            let (timeline, root, out) = (timeline.clone(), root.to_owned(), out.clone());
+            tokio::spawn(async move {
+                match latest_thread_reply(&timeline, &root).await {
+                    Ok(Some(reply)) => {
+                        let _ = out.send((root.to_string(), reply));
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::debug!("latest reply of thread {root}: {e}"),
+                }
+            });
+        }
+    }
+}
+
+/// The newest event of the thread rooted at `root`, from the server.
+async fn latest_thread_reply(
+    timeline: &Timeline,
+    root: &OwnedEventId,
+) -> Result<Option<EmbeddedEvent>, matrix_sdk::Error> {
+    use matrix_sdk::room::{IncludeRelations, RelationsOptions};
+    use matrix_sdk::ruma::api::Direction;
+    use matrix_sdk::ruma::events::relation::RelationType;
+    let options = RelationsOptions {
+        dir: Direction::Backward,
+        limit: Some(1u32.into()),
+        include_relations: IncludeRelations::RelationsOfType(RelationType::Thread),
+        ..Default::default()
+    };
+    let relations = timeline.room().relations(root.clone(), options).await?;
+    let Some(event) = relations.chunk.into_iter().next() else {
+        return Ok(None);
+    };
+    Ok(timeline.make_replied_to(event).await.ok().flatten())
+}
+
+/// The room's newest event (thread replies included, though the live
+/// timeline hides them), for an unthreaded receipt covering everything.
+async fn room_latest_event(room: &matrix_sdk::Room) -> Option<OwnedEventId> {
+    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    cache
+        .rfind_map_event_in_memory_by(|event| event.event_id().map(ToOwned::to_owned))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Runs `action`; `Err` is the message to show when it failed.
 async fn run_action(
     timeline: &Timeline,
     room: &matrix_sdk::Room,
+    mode: &TimelineMode,
     action: MsgAction,
 ) -> Result<(), &'static str> {
     let event_id = |s: &str| OwnedEventId::try_from(s).ok();
@@ -351,13 +495,34 @@ async fn run_action(
             stop_typing(room);
             notify_sync();
         }
-        MsgAction::MarkRead => {
-            // A no-op when our receipt is already on the latest event.
+        MsgAction::MarkRead if mode.thread_root().is_some() => {
+            // A threaded receipt, on the thread's latest event.
+            use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
             if timeline
                 .mark_as_read(ReceiptType::Read)
                 .await
-                .unwrap_or(false)
+                .is_ok_and(|sent| sent)
             {
+                notify_sync();
+            }
+        }
+        MsgAction::MarkRead => {
+            // The read receipt (for the others and the unread counts) and the
+            // fully-read marker: the "New messages" line and where the room
+            // opens next time. Both are no-ops when already on the latest event.
+            // Unthreaded, on the room's newest event: hidden thread replies
+            // count as read too, as before threads were hidden.
+            let latest = match room_latest_event(room).await {
+                Some(latest) => latest,
+                None => match timeline.latest_event_id().await {
+                    Some(latest) => latest,
+                    None => return Ok(()),
+                },
+            };
+            let receipts = Receipts::new()
+                .public_read_receipt(latest.clone())
+                .fully_read_marker(latest);
+            if timeline.send_multiple_receipts(receipts).await.is_ok() {
                 notify_sync();
             }
         }

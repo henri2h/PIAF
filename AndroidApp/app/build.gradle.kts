@@ -20,14 +20,11 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Phones only: no x86 emulator / Chromebook builds.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
-        // `buildRustLibrary` builds only the device ABI for debug: leave out
-        // other ABIs' libraries left in jniLibs by a release build.
-        debug {
-            ndk { abiFilters += "arm64-v8a" }
-        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("debug")
@@ -58,14 +55,10 @@ tasks.register<Exec>("buildRustLibrary") {
         }
     environment("ANDROID_HOME", androidHome)
     environment("ANDROID_JAR", "$androidHome/platforms/android-36/android.jar")
-    // Release APKs: every ABI, fully optimised. Debug APKs (`just`): the device
-    // ABI only, with the incremental `android-dev` profile (see Cargo.toml).
+    // arm64 only. Release APKs fully optimised; debug APKs (`just`) with the
+    // incremental `android-dev` profile (see Cargo.toml).
     val releaseBuild = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
-    val targets = if (releaseBuild) {
-        listOf("-t", "arm64-v8a", "-t", "x86_64-linux-android")
-    } else {
-        listOf("-t", "arm64-v8a")
-    }
+    val targets = listOf("-t", "arm64-v8a")
     val profile = if (releaseBuild) listOf("--release") else listOf("--profile", "android-dev")
     commandLine(
         listOf("cargo", "ndk", "-o", "AndroidApp/app/src/main/jniLibs/") +
@@ -97,5 +90,7 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     implementation(libs.androidx.startup.runtime)
     implementation(libs.unifiedpush.connector)
+    implementation("androidx.media3:media3-exoplayer:1.6.1")
+    implementation("androidx.media3:media3-ui:1.6.1")
     implementation("org.rustls:rustls-platform-verifier:$rustlsPlatformVerifierVersion")
 }

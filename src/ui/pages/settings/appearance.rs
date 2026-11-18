@@ -11,6 +11,8 @@ impl Component for SettingsAppearance {
         let c = use_app_colors();
         let theme = use_theme();
         let is_dark = theme.read().name == "dark";
+        let previews = use_state(crate::utils::url_preview::enabled);
+        use_side_effect(move || crate::utils::url_preview::set_enabled(*previews.read()));
 
         rect()
             .expanded()
@@ -24,7 +26,24 @@ impl Component for SettingsAppearance {
                     .width(Size::fill())
                     .padding(Gaps::new(8., 0., 8., 0.))
                     .child(super::section_label("Theme", c))
-                    .child(theme_selector(is_dark, theme)),
+                    .child(theme_selector(is_dark, theme))
+                    .child(super::section_label("Messages", c))
+                    .child(
+                        rect()
+                            .horizontal()
+                            .width(Size::fill())
+                            .content(Content::Flex)
+                            .cross_align(Alignment::Center)
+                            .padding(Gaps::new(8., 16., 8., 16.))
+                            .child(
+                                label()
+                                    .text("Show link previews")
+                                    .font_size(15.)
+                                    .width(Size::flex(1.))
+                                    .color(c.on_surface),
+                            )
+                            .child(Switch::new(previews)),
+                    ),
             )
     }
 }

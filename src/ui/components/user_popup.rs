@@ -9,8 +9,8 @@ use crate::ui::pages::home::room_list_item::{RoomListItem, RoomSummary};
 use crate::utils::matrix::CLIENT;
 use crate::utils::queries::FetchMutualRooms;
 
-use super::{Avatar, bottom_sheet};
-use crate::utils::use_app_colors;
+use super::{Avatar, adaptive_sheet};
+use crate::utils::{on_tokio, use_app_colors, use_watch_tick};
 
 /// Rooms in common scroll past this height.
 const COMMON_ROOMS_MAX_H: f32 = 280.;
@@ -38,11 +38,29 @@ impl Component for UserPopupOverlay {
             .as_ref()
             .map(|i| i.user_id.clone())
             .unwrap_or_default();
-        let mutual_query = use_query(Query::new(user_id_key, FetchMutualRooms));
+        let mutual_query = use_query(Query::new(user_id_key.clone(), FetchMutualRooms));
         let mutual_state = mutual_query.read();
         let is_loading = mutual_state.state().is_pending() || mutual_state.state().is_loading();
         let common_room_ids = mutual_state.state().ok().cloned().unwrap_or_default();
         drop(mutual_state);
+
+        // Their cross-signing trust: `None` while unknown or without identity.
+        let verified: State<Option<bool>> = use_state(|| None);
+        let changed = use_watch_tick(&crate::utils::verification::changed());
+        let trust_key = (user_id_key.clone(), *changed.read());
+        use_side_effect_with_deps(&trust_key, move |(user_id, _)| {
+            let mut verified = verified;
+            verified.set(None);
+            let Ok(user_id) = matrix_sdk::ruma::UserId::parse(user_id.as_str()) else {
+                return;
+            };
+            spawn(async move {
+                let trust = on_tokio(crate::utils::verification::user_verified(user_id))
+                    .await
+                    .flatten();
+                verified.set(trust);
+            });
+        });
 
         let Some(info) = info_opt else {
             return rect().into_element();
@@ -83,16 +101,11 @@ impl Component for UserPopupOverlay {
                     .vertical()
                     .width(Size::flex(1.))
                     .spacing(2.)
-                    .child(
-                        label()
-                            .width(Size::fill())
-                            .text(info.display_name.clone())
-                            .max_lines(1)
-                            .text_overflow(TextOverflow::Ellipsis)
-                            .font_size(18.)
-                            .font_weight(FontWeight::MEDIUM)
-                            .color(c.on_surface),
-                    )
+                    .child(name_row(
+                        &info.display_name,
+                        *verified.read() == Some(true),
+                        c,
+                    ))
                     .child(
                         label()
                             .width(Size::fill())
@@ -163,20 +176,86 @@ impl Component for UserPopupOverlay {
                     .padding(Gaps::new(0., 16., 0., 16.))
                     .spacing(16.)
                     .child(header)
-                    .child(dm_button),
+                    .child(dm_button)
+                    .maybe_child((*verified.read() == Some(false)).then(|| {
+                        let user_id = info.user_id.clone();
+                        verify_button(c, move || {
+                            open.set(None);
+                            crate::utils::verification::verify_user(user_id.clone());
+                        })
+                    })),
             )
             .maybe_child(common);
 
         // Android: a bottom sheet, the mobile way; a popup elsewhere.
-        if cfg!(target_os = "android") {
-            bottom_sheet(c, move || open.set(None))
-                .child(rect().padding(Gaps::new(0., 8., 8., 8.)).child(body))
-                .into_element()
+        let body = if cfg!(target_os = "android") {
+            rect().padding(Gaps::new(0., 8., 8., 8.)).child(body).into()
         } else {
-            Popup::new()
-                .on_close_request(move |_| open.set(None))
-                .child(body)
-                .into_element()
-        }
+            body.into()
+        };
+        adaptive_sheet(c, None, move || open.set(None), [body])
     }
+}
+
+/// The name, with a shield once we verified them.
+fn name_row(name: &str, verified: bool, c: crate::utils::const_values::AppColors) -> Element {
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::Flex)
+        .cross_align(Alignment::Center)
+        .spacing(6.)
+        .child(
+            label()
+                .width(Size::flex(1.))
+                .text(name.to_string())
+                .max_lines(1)
+                .text_overflow(TextOverflow::Ellipsis)
+                .font_size(18.)
+                .font_weight(FontWeight::MEDIUM)
+                .color(c.on_surface),
+        )
+        .maybe_child(verified.then(|| {
+            SvgViewer::new(freya_icons::lucide::shield_check())
+                .color(c.primary)
+                .width(Size::px(18.))
+                .height(Size::px(18.))
+                .into_element()
+        }))
+        .into_element()
+}
+
+/// Starts verifying them (they have an identity we haven't verified).
+fn verify_button(
+    c: crate::utils::const_values::AppColors,
+    mut on_press: impl FnMut() + 'static,
+) -> Element {
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .padding(Gaps::new(12., 0., 12., 0.))
+        .corner_radius(24.)
+        .border(
+            Border::new()
+                .fill(c.outline_variant)
+                .width(1.)
+                .alignment(BorderAlignment::Inner),
+        )
+        .center()
+        .spacing(8.)
+        .on_press(move |_| on_press())
+        .child(
+            SvgViewer::new(freya_icons::lucide::shield())
+                .color(c.primary)
+                .width(Size::px(18.))
+                .height(Size::px(18.)),
+        )
+        .child(
+            label()
+                .text("Verify")
+                .font_size(15.)
+                .font_weight(FontWeight::MEDIUM)
+                .color(c.primary),
+        )
+        .hoverable(Size::fill(), Size::auto(), 24.)
 }

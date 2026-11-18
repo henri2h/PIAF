@@ -1,23 +1,19 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::utils::id_color;
 use freya::prelude::*;
 
-use crate::utils::avatars::AvatarSource;
 use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
 
-use super::members_avatar::MembersAvatar;
 use super::room_list::RoomListCtx;
 use super::room_menu::open_room_menu;
 use super::row_interaction::{OnMenu, use_row_interaction};
 use crate::app::keys::{Area, use_key_nav};
 use crate::app::navigation::navigate_to_room;
 use crate::logging::RenderTimer;
-use crate::ui::components::{Avatar, StackedAvatar};
+use crate::ui::components::room_avatar;
 use crate::ui::pages::home::ActiveRoomCtx;
 use crate::utils::const_values::AppColors;
-use crate::utils::room_list::HeroAvatar;
 pub use crate::utils::room_list::RoomSummary;
 use crate::utils::room_preview::{SenderPrefix, preview_text};
 use crate::utils::{
@@ -105,7 +101,7 @@ impl Component for RoomListItem {
             .padding(Gaps::new(8., 12., 8., 12.))
             .spacing(14.)
             .cross_align(Alignment::Center)
-            .child(room_avatar(s, bg))
+            .child(room_avatar(&s.look(), &s.room_id, &s.name, 48., bg))
             .child(
                 rect()
                     .vertical()
@@ -179,49 +175,6 @@ impl Component for RoomListItem {
         let on_menu: OnMenu =
             Rc::new(move |from_down| open_room_menu(&summary, from_down, list_ctx));
         interaction.attach(outer, room_id, c, highlighted, on_menu)
-    }
-}
-
-/// The room's own avatar. Rooms without one (other than DMs, which show the
-/// other user) use their heroes that have a profile picture: two stacked, or
-/// one alone. Without heroes (named rooms), members with a picture.
-fn room_avatar(s: &RoomSummary, bg: (u8, u8, u8)) -> Element {
-    let room_avatar = Avatar {
-        size: 48.,
-        source: Some(AvatarSource::Room(s.room_id.clone())),
-        name: s.name.clone(),
-        color: id_color(&s.room_id),
-    };
-    let Some(heroes) = s.heroes.as_ref().filter(|_| !s.is_dm && !s.has_avatar) else {
-        return room_avatar.into();
-    };
-    let hero_avatar = |h: &HeroAvatar| Avatar {
-        size: 48.,
-        source: Some(AvatarSource::Mxc(h.mxc.clone())),
-        name: h.name.clone(),
-        color: id_color(&h.user_id),
-    };
-    match &heroes.with_avatar[..] {
-        [h1, h2, ..] => StackedAvatar {
-            size: 48.,
-            name1: h1.name.clone(),
-            color1: id_color(&h1.user_id),
-            source1: Some(AvatarSource::Mxc(h1.mxc.clone())),
-            name2: h2.name.clone(),
-            color2: id_color(&h2.user_id),
-            source2: Some(AvatarSource::Mxc(h2.mxc.clone())),
-            border_color: bg,
-        }
-        .into(),
-        [h] => hero_avatar(h).into(),
-        [] if heroes.total == 0 => MembersAvatar {
-            room_id: s.room_id.clone(),
-            name: s.name.clone(),
-            size: 48.,
-            border_color: bg,
-        }
-        .into(),
-        [] => room_avatar.into(),
     }
 }
 
@@ -320,11 +273,7 @@ fn meta(s: &RoomSummary, c: AppColors, font_weight: FontWeight) -> Rect {
 fn unread_badge(s: &RoomSummary, c: AppColors) -> Element {
     if s.notifications > 0 || s.mentions > 0 {
         let n = s.notifications.max(s.mentions);
-        let count = if n > 99 {
-            "99+".to_string()
-        } else {
-            n.to_string()
-        };
+        let count = crate::utils::count_label(n as u64);
         let (count, background) = if s.mentions > 0 {
             (format!("@ {count}"), c.error)
         } else {

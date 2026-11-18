@@ -3,7 +3,7 @@ use std::sync::Arc;
 use freya::prelude::*;
 
 use crate::Route;
-use crate::ui::components::{M3ListItem, TopAppBar, confirm_dialog};
+use crate::ui::components::{ListItem, TopAppBar, confirm_dialog};
 use crate::utils::const_values::AppColors;
 use crate::utils::use_app_colors;
 
@@ -31,6 +31,22 @@ impl Component for Settings {
         let mut confirm_sign_out = use_state(|| false);
         let signing_out = use_state(|| false);
         let is_signing_out = *signing_out.read();
+        // "Verified" / "Not verified" / "Recovery not set up" under Encryption.
+        let mut encryption: State<Option<&'static str>> = use_state(|| None);
+        use_hook(move || {
+            let load = move || {
+                spawn(async move {
+                    if let Some(Ok(s)) =
+                        crate::utils::on_tokio(crate::utils::recovery::status()).await
+                    {
+                        encryption.set(Some(security::summary(&s)));
+                    }
+                });
+            };
+            load();
+            crate::utils::bridge_watch(&crate::utils::recovery::changes(), move |_| load());
+        });
+        let encryption_line = *encryption.read();
 
         rect()
             .expanded()
@@ -60,7 +76,7 @@ impl Component for Settings {
                             .child(section_label("Privacy & Security", c))
                             .child(nav_row(
                                 "Encryption & Sessions",
-                                None,
+                                encryption_line,
                                 freya_icons::lucide::shield(),
                                 c,
                                 Arc::new(|| {
@@ -88,22 +104,21 @@ impl Component for Settings {
                                 }),
                             ))
                             .child(section_label("Session", c))
-                            .child(M3ListItem {
-                                icon: freya_icons::lucide::log_out(),
-                                item_label: if is_signing_out {
-                                    "Signing out…".to_string()
+                            .child(
+                                ListItem::new(if is_signing_out {
+                                    "Signing out…"
                                 } else {
-                                    "Sign out".to_string()
-                                },
-                                sublabel: None,
-                                icon_color: c.error,
-                                destructive: true,
-                                on_press: EventHandler::new(move |_| {
+                                    "Sign out"
+                                })
+                                .icon(freya_icons::lucide::log_out(), c.error)
+                                .chevron()
+                                .destructive()
+                                .on_press(move |_| {
                                     if !is_signing_out {
                                         confirm_sign_out.set(true);
                                     }
                                 }),
-                            }),
+                            ),
                     ),
             )
             .maybe_child(
@@ -150,30 +165,20 @@ pub(super) fn section_label(text: &str, c: AppColors) -> Element {
     rect()
         .width(Size::fill())
         .padding(Gaps::new(12., 16., 4., 16.))
-        .child(
-            label()
-                .text(text.to_string())
-                .font_size(11.)
-                .font_weight(FontWeight::BOLD)
-                .color(c.primary),
-        )
+        .child(crate::ui::components::section_label(text, c))
         .into_element()
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn section_heading(text: &str, c: AppColors) -> Element {
     rect()
         .width(Size::fill())
         .padding(Gaps::new(8., 0., 4., 0.))
-        .child(
-            label()
-                .text(text.to_string())
-                .font_size(12.)
-                .font_weight(FontWeight::BOLD)
-                .color(c.primary),
-        )
+        .child(crate::ui::components::section_label(text, c))
         .into_element()
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn info_row(
     label_text: &str,
     value: &str,
@@ -210,13 +215,12 @@ fn nav_row(
     c: AppColors,
     on_press: Arc<dyn Fn()>,
 ) -> Element {
-    M3ListItem {
-        icon,
-        item_label: title.to_string(),
-        sublabel: subtitle.map(str::to_string),
-        icon_color: c.on_surface_variant,
-        destructive: false,
-        on_press: EventHandler::new(move |_| on_press()),
+    let mut item = ListItem::new(title)
+        .icon(icon, c.on_surface_variant)
+        .chevron()
+        .on_press(move |_| on_press());
+    if let Some(subtitle) = subtitle {
+        item = item.supporting(subtitle);
     }
-    .into_element()
+    item.into_element()
 }

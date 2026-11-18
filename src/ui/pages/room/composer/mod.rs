@@ -1,54 +1,60 @@
 mod attachments;
 mod compose_line;
 mod context_card;
+mod draft;
+mod height;
 mod ime;
+mod keys;
 mod mentions;
+mod preview;
+mod send;
+mod voice;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use freya::prelude::*;
 use freya::text_edit::*;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::ui::components::{IconButton, use_fade, use_fading};
+use crate::ui::components::{IconButton, slot, use_fade, use_fading};
 use crate::utils::drafts;
 use crate::utils::haptics::{self, Haptic};
 use crate::utils::ime_edit::{Composing, finish_composition};
-use crate::utils::matrix::my_user_id;
 use crate::utils::media::AttachSource;
-use crate::utils::members::MemberItem;
-use crate::utils::{on_tokio, use_app_colors};
+use crate::utils::use_app_colors;
 
 use super::MsgAction;
-use super::outgoing::{Draft, Mention};
 use super::ui_ctx::use_room_ui_ctx;
-use attachments::{attach_sheet, attachment_banner, send_pasted, send_picked};
+use attachments::{attach_sheet, pick_into, sending_banner};
 use compose_line::ComposeLine;
 use context_card::{Context, context_card};
-use mentions::{insert_mention, mention_query, suggestion_list, suggestions};
-
-const LINE_H: f32 = 24.;
-const MAX_LINES: usize = 5;
-/// Above and below the text: one line makes a 48px pill.
-const V_PAD: f32 = 12.;
-/// The draft is saved this long after the last edit.
-const DRAFT_DELAY: Duration = Duration::from_millis(500);
+use draft::{use_draft, use_typing_notice};
+use height::{ComposerHeight, V_PAD, use_composer_height};
+use keys::Keys;
+use mentions::{suggestion_list, use_mentions};
+use preview::{AttachmentPreview, PendingAttachment};
+use send::Sender;
+use voice::{RecordingBar, mic_button, use_voice_recorder};
 
 /// The message composer. Reply / edit state comes from the room's
 /// `RoomUiCtx`; it is keyed on the edited event, so an edit gets a fresh one.
 #[derive(Clone)]
 pub struct ComposeBar {
     pub room_id: String,
+    /// Sends land in this thread (the timeline is focused on it; attachments
+    /// get the relation here).
+    pub thread_root: Option<String>,
     pub action_tx: Arc<UnboundedSender<MsgAction>>,
 }
 
 impl PartialEq for ComposeBar {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.action_tx, &other.action_tx) && self.room_id == other.room_id
+        Arc::ptr_eq(&self.action_tx, &other.action_tx)
+            && self.room_id == other.room_id
+            && self.thread_root == other.thread_root
     }
 }
 
@@ -69,6 +75,8 @@ impl Component for ComposeBar {
         let (mut editing, mut reply_to) = (ui.editing, ui.reply_to);
         let action_tx = self.action_tx.clone();
         let room_id = self.room_id.clone();
+        let thread_root = self.thread_root.clone();
+        let draft_key = drafts::key(&room_id, thread_root.as_deref());
 
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
@@ -78,32 +86,15 @@ impl Component for ComposeBar {
         let line_heights: State<Vec<f32>> = use_state(Vec::new);
         let scroll = use_scroll_controller(ScrollConfig::default);
         let editable = use_editable(String::new, EditableConfig::new);
-        // People picked from the `@` suggestions; members loaded on the first `@`.
-        let mut mentions: State<Vec<Mention>> = use_state(Vec::new);
-        let mut members: State<Option<Vec<MemberItem>>> = use_state(|| None);
-        // Pasted image (PNG, JPEG…) waiting to be sent; a send in progress.
-        let mut paste_pending: State<Option<Vec<u8>>> = use_state(|| None);
+        // Picked or pasted file shown before it is sent; a send in progress.
+        let pending: State<Option<PendingAttachment>> = use_state(|| None);
         let sending: State<bool> = use_state(|| false);
+        let scope = use_hook(current_scope_id);
+        let recorder = use_voice_recorder();
         // Android: the attach sheet (gallery, camera, file).
         let mut attach_sheet_open = use_state(|| false);
 
-        // On mount: the message being edited, else the draft, with the cursor
-        // at the end to continue typing.
-        {
-            let room_id = room_id.clone();
-            use_hook(move || {
-                let text = match editing.peek().clone() {
-                    Some(edit) => Some(edit.body),
-                    None => drafts::get(&room_id),
-                };
-                if let Some(text) = text {
-                    let end = text.encode_utf16().count();
-                    set_text(editable, text, end);
-                }
-            });
-        }
-        // Bumped on every edit and on send; a pending save only runs if still current.
-        let draft_gen = use_hook(|| Arc::new(AtomicU64::new(0)));
+        let draft_gen = use_draft(editable, &draft_key, editing);
 
         let is_editing = editing.read().is_some();
         let is_replying = reply_to.read().is_some();
@@ -151,215 +142,35 @@ impl Component for ComposeBar {
             }
         });
 
-        // Save the draft a moment after the last edit.
-        {
-            let room_id = room_id.clone();
-            let draft_gen = draft_gen.clone();
-            use_side_effect(move || {
-                if is_editing {
-                    return;
-                }
-                let text = editable.editor().read().rope().to_string();
-                let room_id = room_id.clone();
-                let draft_gen = draft_gen.clone();
-                let generation = draft_gen.fetch_add(1, Ordering::Relaxed) + 1;
-                tokio::task::spawn(async move {
-                    tokio::time::sleep(DRAFT_DELAY).await;
-                    if draft_gen.load(Ordering::Relaxed) == generation {
-                        drafts::set(&room_id, &text);
-                    }
-                });
-            });
+        use_typing_notice(editable, action_tx.clone());
+        let mentions = use_mentions(editable, &room_id, a11y_id);
+        let suggested = mentions.suggested.clone();
+        let pick_mention = mentions.pick.clone();
+        let do_send = Sender {
+            editable,
+            preedit: preedit.clone(),
+            draft_key: draft_key.clone(),
+            draft_gen,
+            action_tx,
+            editing,
+            reply_to,
+            mentions: mentions.picked,
+            timeline_scroll: ui.scroll,
         }
-
-        // "Typing…" for the others while there is text (the SDK throttles
-        // the requests); not for a draft restored on mount.
-        {
-            let action_tx = action_tx.clone();
-            let typing_sent = use_hook(|| Rc::new(Cell::new(None::<bool>)));
-            use_side_effect(move || {
-                let typing = editable.editor().read().rope().len_chars() > 0;
-                let before = typing_sent.replace(Some(typing));
-                if before.is_some() && (typing || before == Some(true)) {
-                    let _ = action_tx.send(MsgAction::Typing(typing));
-                }
-            });
+        .into_handler();
+        let on_key_down = Keys {
+            editable,
+            touch,
+            a11y_id,
+            preedit: preedit.clone(),
+            editing,
+            reply_to,
+            paste_pending: pending,
+            first_suggestion: suggested.first().cloned(),
+            pick: pick_mention.clone(),
+            send: do_send.clone(),
         }
-
-        // ── Mentions ───────────────────────────────────────────────────────
-        let query = {
-            let editor = editable.editor().read();
-            mention_query(&editor.rope().to_string(), editor.cursor_pos())
-        };
-        {
-            let room_id = room_id.clone();
-            use_side_effect_with_deps(&query.is_some(), move |&typing_mention| {
-                if !typing_mention || members.peek().is_some() {
-                    return;
-                }
-                members.set(Some(vec![]));
-                let room_id = room_id.clone();
-                spawn(async move {
-                    let loaded = on_tokio(async move {
-                        let room = crate::utils::matrix::get_room(&room_id)?;
-                        Some(crate::utils::members::joined(&room).await)
-                    })
-                    .await
-                    .flatten();
-                    members.set(Some(loaded.unwrap_or_default()));
-                });
-            });
-        }
-        let me = my_user_id();
-        let suggested: Vec<MemberItem> = match (&query, members.read().as_ref()) {
-            (Some((_, q)), Some(all)) => suggestions(all, q, me.as_deref())
-                .into_iter()
-                .cloned()
-                .collect(),
-            _ => vec![],
-        };
-        let pick_mention = {
-            let query = query.clone();
-            move |member: MemberItem| {
-                let Some((start, _)) = query.clone() else {
-                    return;
-                };
-                let (text, cursor) = {
-                    let editor = editable.editor().peek();
-                    insert_mention(
-                        &editor.rope().to_string(),
-                        start,
-                        editor.cursor_pos(),
-                        &member.display_name,
-                    )
-                };
-                set_text(editable, text, cursor);
-                let mut mentions = mentions;
-                mentions.write().push(Mention {
-                    user_id: member.user_id,
-                    name: member.display_name,
-                });
-                a11y_id.request_focus();
-            }
-        };
-
-        // ── Send ───────────────────────────────────────────────────────────
-        let preedit_send = preedit.clone();
-        let room_id_send = room_id.clone();
-        let draft_gen_send = draft_gen.clone();
-        let mut timeline_scroll = ui.scroll;
-        let do_send = move || {
-            finish_composition(&preedit_send);
-            let text = editable
-                .editor()
-                .peek()
-                .rope()
-                .to_string()
-                .trim()
-                .to_string();
-            let paste = paste_pending.peek().clone();
-            if text.is_empty() && paste.is_none() {
-                return;
-            }
-            if !text.is_empty() {
-                let draft = Draft {
-                    text,
-                    mentions: mentions.peek().clone(),
-                };
-                let edit = editing.peek().clone();
-                let reply = reply_to.peek().clone();
-                let action = if let Some(edit) = edit {
-                    editing.set(None);
-                    MsgAction::Edit {
-                        event_id: edit.event_id,
-                        draft,
-                    }
-                } else if let Some(reply) = reply {
-                    reply_to.set(None);
-                    MsgAction::Reply {
-                        reply_event_id: reply.event_id,
-                        draft,
-                    }
-                } else {
-                    MsgAction::Send { draft }
-                };
-                // An edit leaves the draft of the normal composer alone.
-                if !matches!(action, MsgAction::Edit { .. }) {
-                    draft_gen_send.fetch_add(1, Ordering::Relaxed);
-                    drafts::clear(&room_id_send);
-                    // The local echo lands at the end: show it.
-                    timeline_scroll.scroll_to(ScrollPosition::End, Direction::Vertical);
-                }
-                let _ = action_tx.send(action);
-                set_text(editable, String::new(), 0);
-                mentions.set(vec![]);
-            }
-            if let Some(image) = paste {
-                paste_pending.set(None);
-                send_pasted(room_id_send.clone(), image, sending);
-            }
-        };
-
-        // ── Keys and pointer ───────────────────────────────────────────────
-        let preedit_keys = preedit.clone();
-        let mut send_on_enter = do_send.clone();
-        let first_suggestion = suggested.first().cloned();
-        let pick_first = pick_mention.clone();
-        let on_key_down = move |e: Event<KeyboardEventData>| {
-            finish_composition(&preedit_keys);
-            // Esc cancels a reply or edit first, then leaves the composer
-            // so keyboard navigation works again.
-            if e.key == Key::Named(NamedKey::Escape) {
-                if editing.peek().is_some() {
-                    editing.set(None);
-                } else if reply_to.peek().is_some() {
-                    reply_to.set(None);
-                } else {
-                    a11y_id.request_unfocus();
-                }
-                return;
-            }
-            touch.show_menu(false);
-            // The key only, never the typed text.
-            tracing::debug!(
-                target: "piaf::composer",
-                key = match &e.key {
-                    Key::Character(c) => format!("char({} chars)", c.chars().count()),
-                    key => format!("{key:?}"),
-                },
-                "key down",
-            );
-            let enter = e.key == Key::Named(NamedKey::Enter) && !e.modifiers.shift();
-            // Tab or Enter take the first `@` suggestion.
-            if let Some(member) = first_suggestion.clone()
-                && (enter || e.key == Key::Named(NamedKey::Tab))
-            {
-                pick_first(member);
-                return;
-            }
-            // On a touch keyboard Enter starts a new line; the send button sends.
-            if enter && !cfg!(target_os = "android") {
-                send_on_enter();
-                return;
-            }
-            // Ctrl+V: an image on the clipboard (or a copied image file) is
-            // staged for sending, instead of pasting its text (a path, a URL).
-            #[cfg(not(target_os = "android"))]
-            if e.modifiers.ctrl()
-                && matches!(&e.key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
-                && let Some(image) = crate::utils::clipboard::read_image()
-            {
-                paste_pending.set(Some(image));
-                return;
-            }
-            let mut editable = editable;
-            editable.process_event(EditableEvent::KeyDown {
-                key: &e.key,
-                modifiers: e.modifiers,
-                editor_line: None,
-                holder: None,
-            });
-        };
+        .on_key_down();
         let on_key_up = move |e: Event<KeyboardEventData>| {
             let mut editable = editable;
             editable.process_event(EditableEvent::KeyUp { key: &e.key });
@@ -378,52 +189,21 @@ impl Component for ComposeBar {
                 reply_to.set(None);
             }
         };
-        let room_id_attach = room_id.clone();
         let on_attach = move |_| {
             if cfg!(target_os = "android") {
                 // The keyboard would cover the sheet: the composer lets go of it.
                 a11y_id.request_unfocus();
                 attach_sheet_open.set(true);
             } else {
-                send_picked(room_id_attach.clone(), AttachSource::File);
+                pick_into(AttachSource::File, pending, scope);
             }
         };
 
-        // ── Height and scrolling ───────────────────────────────────────────
-        let line_count = editable.editor().read().len_lines().max(1);
-        let height = move |heights: &[f32], i: usize| {
-            heights
-                .get(i)
-                .copied()
-                .filter(|h| *h > 0.)
-                .unwrap_or(LINE_H)
-        };
-        // Measured heights: a long line wraps over several rows.
-        let content_h: f32 = (0..line_count)
-            .map(|i| height(&line_heights.read(), i))
-            .sum();
-        let inner_h = content_h.min(MAX_LINES as f32 * LINE_H);
-        let is_empty = editable.editor().read().rope().len_chars() == 0;
-        // Past `MAX_LINES` the text scrolls: keep the cursor in view as it moves.
-        use_side_effect(move || {
-            let editor = editable.editor().read();
-            let heights = line_heights.read();
-            let row = editor.cursor_row();
-            let row_len = editor.line(row).map(|l| l.utf16_len()).unwrap_or(0);
-            let fraction = if row_len == 0 {
-                0.
-            } else {
-                editor.cursor_col() as f32 / row_len as f32
-            };
-            let content: f32 = (0..editor.len_lines().max(1))
-                .map(|i| height(&heights, i))
-                .sum();
-            let viewport = content.min(MAX_LINES as f32 * LINE_H);
-            // The cursor's row inside a wrapped line, estimated from its column.
-            let line_top: f32 = (0..row).map(|i| height(&heights, i)).sum();
-            let top = line_top + fraction * (height(&heights, row) - LINE_H).max(0.);
-            scroll_cursor_into_view(scroll, top, top + LINE_H, content, viewport);
-        });
+        let ComposerHeight {
+            line_count,
+            inner_h,
+            is_empty,
+        } = use_composer_height(editable, line_heights, scroll);
 
         ime::use_composer_ime(editable, focus, preedit.clone());
         let is_focused = focus().is_focused();
@@ -447,9 +227,12 @@ impl Component for ComposeBar {
                 ))
         });
 
-        // Send (or confirm an edit) once there is something to send.
-        let has_paste = paste_pending.read().is_some();
-        let send_shown = use_fade(!is_empty || is_editing || has_paste, 150);
+        // Send (or confirm an edit) once there is something to send, else
+        // the mic (Android).
+        let can_send = !is_empty || is_editing;
+        let send_shown = use_fade(can_send, 150);
+        let mic_shown = use_fade(cfg!(target_os = "android") && !can_send, 150);
+        let hold = *recorder.hold.read();
         let placeholder = if is_editing {
             "Edit message"
         } else if is_replying {
@@ -521,15 +304,22 @@ impl Component for ComposeBar {
             .vertical()
             .width(Size::fill())
             .background(c.surface)
-            .maybe_child(
-                attach_sheet_open().then(|| attach_sheet(room_id.clone(), attach_sheet_open, c)),
-            )
-            .maybe_child(attachment_banner(
-                &room_id,
-                *sending.read(),
-                paste_pending,
-                c,
+            // Slots and keys: what comes and goes must not remount the text field.
+            .child(slot(
+                attach_sheet_open().then(|| attach_sheet(attach_sheet_open, pending, scope, c)),
             ))
+            .child(slot(pending.read().is_some().then(|| {
+                AttachmentPreview {
+                    room_id: room_id.clone(),
+                    thread_root: thread_root.clone(),
+                    pending,
+                    sending,
+                    scope,
+                    timeline_scroll: ui.scroll,
+                }
+                .into_element()
+            })))
+            .child(slot(sending_banner(*sending.read(), c)))
             // ── Input row: the pill (suggestions, card, attach, text) and send ─
             .child(
                 rect()
@@ -543,18 +333,18 @@ impl Component for ComposeBar {
                     .spacing(6.)
                     .child(
                         rect()
+                            .key("pill")
                             .vertical()
                             .width(Size::flex(1.))
                             .corner_radius(24.)
                             .overflow(Overflow::Clip)
                             .background(c.surface_container)
-                            .maybe_child(
-                                (!suggested.is_empty())
-                                    .then(|| suggestion_list(suggested, &room_id, pick_mention, c)),
-                            )
-                            .maybe_child(context.map(|(context, opacity)| {
+                            .child(slot((!suggested.is_empty()).then(|| {
+                                suggestion_list(suggested, &room_id, move |m| pick_mention(m), c)
+                            })))
+                            .child(slot(context.map(|(context, opacity)| {
                                 context_card(context, opacity, on_cancel, c)
-                            }))
+                            })))
                             .child(
                                 rect()
                                     .horizontal()
@@ -570,11 +360,13 @@ impl Component for ComposeBar {
                                         .tooltip("Attach")
                                         .size(48., 22.),
                                     )
-                                    .child(text_area),
+                                    .child(text_area)
+                                    .maybe_child(hold.map(|hold| RecordingBar { hold, c })),
                             ),
                     )
                     .maybe_child((send_shown > 0.).then(|| {
                         rect()
+                            .key("send")
                             .opacity(send_shown)
                             .scale((0.6 + 0.4 * send_shown, 0.6 + 0.4 * send_shown))
                             .child(
@@ -591,35 +383,11 @@ impl Component for ComposeBar {
                                 .tooltip(if is_editing { "Save" } else { "Send" })
                                 .size(48., 22.),
                             )
+                    }))
+                    .maybe_child((send_shown == 0. && mic_shown > 0.).then(|| {
+                        let target = (room_id.clone(), thread_root.clone());
+                        mic_button(recorder, target, mic_shown, c)
                     })),
             )
-    }
-}
-
-/// Scrolls just enough for the cursor row `top..bottom` (content coordinates,
-/// below the top padding) to be visible in a `viewport` tall text area.
-/// Converges: the effect calling it re-runs on every scroll write (measured
-/// rows can be shorter than `LINE_H`, which used to make it oscillate forever).
-fn scroll_cursor_into_view(
-    mut scroll: ScrollController,
-    top: f32,
-    bottom: f32,
-    content: f32,
-    viewport: f32,
-) {
-    let (_, y) = Into::<(i32, i32)>::into(scroll);
-    let view_top = -y as f32;
-    // A row taller than the viewport shows its top.
-    let bottom = bottom.min(top + viewport);
-    let target = if top < view_top {
-        top
-    } else if bottom > view_top + viewport {
-        bottom - viewport
-    } else {
-        view_top
-    };
-    let target = -(target.clamp(0., (content - viewport).max(0.)) as i32);
-    if target != y {
-        scroll.scroll_to_y(target);
     }
 }

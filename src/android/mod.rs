@@ -1,8 +1,10 @@
 pub mod attachments;
+pub mod audio;
 pub mod ime;
 mod jni_push;
 pub mod share;
 pub mod tls;
+pub mod video;
 
 use std::sync::OnceLock;
 

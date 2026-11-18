@@ -3,7 +3,6 @@ mod app_bar;
 mod collapsing_filter_bar;
 mod filter_bar;
 mod invites_row;
-mod members_avatar;
 mod room_list;
 pub mod room_list_item;
 pub mod room_list_model;
@@ -13,6 +12,7 @@ pub mod search;
 mod search_panel;
 mod search_tile;
 mod space_rail;
+mod verify_banner;
 
 use std::sync::atomic::Ordering;
 
@@ -20,7 +20,7 @@ use app_bar::HomeAppBar;
 use collapsing_filter_bar::CollapsingFilterBar;
 use freya::prelude::*;
 
-use crate::ui::components::{HoverableExt, use_fade};
+use crate::ui::components::{HoverableExt, slot, use_fade};
 use filter_bar::filter_bar_height;
 use room_list::FilterBarScroll;
 pub(crate) use room_list::RoomList;
@@ -28,6 +28,7 @@ pub(crate) use room_list_model::{Mailbox, RoomFilter};
 pub use search::SearchFilter;
 pub use search_panel::SearchResults;
 use space_rail::SpaceRail;
+use verify_banner::VerifyBanner;
 
 use crate::ACTIVE_ROOM_RX;
 use crate::logging::RenderTimer;
@@ -54,6 +55,11 @@ fn provide_active_room_context() {
 // HomePage
 // ---------------------------------------------------------------------------
 
+thread_local! {
+    static LAST_LIST: std::cell::RefCell<(RoomFilter, Mailbox)> =
+        const { std::cell::RefCell::new((RoomFilter::All, Mailbox::Inbox)) };
+}
+
 #[derive(PartialEq)]
 pub struct HomePage {}
 
@@ -67,8 +73,14 @@ impl Component for HomePage {
 
         let search: State<String> = use_state(String::new);
         let search_open: State<bool> = use_state(|| false);
-        let filter: State<RoomFilter> = use_state(|| RoomFilter::All);
-        let mailbox: State<Mailbox> = use_state(|| Mailbox::Inbox);
+        // Kept across remounts (back from a room in narrow mode), with the
+        // list's scroll position.
+        let filter: State<RoomFilter> = use_state(|| LAST_LIST.with(|l| l.borrow().0.clone()));
+        let mailbox: State<Mailbox> = use_state(|| LAST_LIST.with(|l| l.borrow().1));
+        use_side_effect(move || {
+            let last = (filter.read().clone(), *mailbox.read());
+            LAST_LIST.with(|l| *l.borrow_mut() = last);
+        });
         // Pixels of the filter bar slid out of view, following the list's scroll.
         let chips_hidden: State<f32> = use_state(|| 0.);
         // Whether the bar is mostly in view.
@@ -98,6 +110,13 @@ impl Component for HomePage {
             (None, None)
         };
         let scope = space.as_ref().map(|s| s.scope(sub.as_deref()));
+        let position_key = format!(
+            "home/{:?}/{:?}/{}/{}",
+            *mailbox.read(),
+            *filter.read(),
+            space.as_ref().map_or("", |s| s.room_id.as_str()),
+            sub.as_deref().unwrap_or(""),
+        );
         let bar_height = filter_bar_height(space.as_ref());
 
         let column = rect()
@@ -115,6 +134,7 @@ impl Component for HomePage {
             } else {
                 rect().into_element()
             })
+            .child(VerifyBanner)
             .child(if search_active {
                 SearchResults {
                     search,
@@ -138,6 +158,7 @@ impl Component for HomePage {
                             height: bar_height,
                         }),
                         scope,
+                        position_key,
                     })
                     .child(CollapsingFilterBar {
                         hidden: chips_hidden,
@@ -156,13 +177,15 @@ impl Component for HomePage {
             .horizontal()
             .content(Content::Flex)
             .background(c.surface)
-            .maybe_child(show_rail.then(|| SpaceRail))
-            .maybe_child(show_rail.then(|| {
+            // Slots: the rail comes with the first space; the list must not remount.
+            .child(slot(show_rail.then(|| SpaceRail.into_element())))
+            .child(slot(show_rail.then(|| {
                 rect()
                     .width(Size::px(1.))
                     .height(Size::fill())
                     .background(c.outline_variant_light)
-            }))
+                    .into_element()
+            })))
             .child(column)
     }
 }

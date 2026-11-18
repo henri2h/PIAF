@@ -1,10 +1,15 @@
+mod audio_message;
 mod body;
 mod content;
+mod link_preview;
 mod meta;
 mod notices;
+mod opening;
 mod reactions;
 mod receipts;
 mod reply_quote;
+pub(super) mod thread_summary;
+mod video_frame;
 
 use std::sync::Arc;
 
@@ -34,6 +39,7 @@ use notices::{date_separator, membership_text, notice, placeholder, read_marker}
 use reactions::reactions_row;
 use receipts::{failed_send_row, read_receipts_row};
 use reply_quote::Quote;
+use thread_summary::thread_summary;
 
 /// Where a message sits in a run of consecutive messages from one sender
 /// (see `timeline_view::group_positions`): the avatar and time show on the
@@ -55,10 +61,15 @@ const AVATAR_SIZE: f32 = 32.;
 pub(super) struct PressGuard {
     #[cfg(target_os = "android")]
     gesture: super::message_gesture::MessageGesture,
+    /// In selection mode a tap selects the message instead.
+    selecting: bool,
 }
 
 impl PressGuard {
     pub fn allows(&self) -> bool {
+        if self.selecting {
+            return false;
+        }
         #[cfg(target_os = "android")]
         return self.gesture.allows_press();
         #[cfg(not(target_os = "android"))]
@@ -99,18 +110,23 @@ impl Component for MessageRow {
         let hover_bar_opacity = use_fading(hovered.read().then_some(()), 120).map(|(_, o)| o);
         #[cfg(target_os = "android")]
         let gesture = super::message_gesture::use_message_gesture();
+        let selection = ui.selection.read().clone();
+        let selecting = selection.is_some();
         let guard = PressGuard {
             #[cfg(target_os = "android")]
             gesture,
+            selecting,
         };
 
         // Optional children before the bubble are keyed: unkeyed ones pair by
         // position, so one appearing (a page loaded above moves the divider)
         // would remount the bubble and its images would blink.
-        let date = self
-            .date_label
-            .clone()
-            .map(|d| rect().key("date").width(Size::fill()).child(date_separator(d, c)));
+        let date = self.date_label.clone().map(|d| {
+            rect()
+                .key("date")
+                .width(Size::fill())
+                .child(date_separator(d, c))
+        });
         if let Some(VirtualTimelineItem::ReadMarker) = self.item.as_virtual() {
             return read_marker(c);
         }
@@ -178,8 +194,17 @@ impl Component for MessageRow {
                     let item = self.item.clone();
                     let on_reply = message
                         .as_ref()
+                        .filter(|_| !selecting)
                         .and_then(|m| reply_target(event, m))
                         .map(|reply_to| move || ui.reply(reply_to.clone()));
+                    let event_id = event.event_id().map(|id| id.to_string());
+                    let on_select = selecting.then(|| {
+                        move || {
+                            if let Some(event_id) = &event_id {
+                                ui.toggle_selected(event_id);
+                            }
+                        }
+                    });
                     rect().vertical().width(Size::fill()).child(
                         gesture.attach(
                             rect().width(Size::fill()),
@@ -195,24 +220,24 @@ impl Component for MessageRow {
                                 action_popup.set(Some(item.clone()))
                             },
                             on_reply,
+                            on_select,
                         ),
                     )
                 };
 
-                with_date(
-                    row.maybe_child(failed.then(|| failed_send_row(event, guard, c)).flatten())
-                        .maybe_child((!readers.is_empty()).then(|| {
-                            read_receipts_row(
-                                &readers,
-                                &self.room_id,
-                                self.item.clone(),
-                                ui.detail_modal,
-                                guard,
-                                c,
-                            )
-                        }))
-                        .into_element(),
-                )
+                let row = row
+                    .maybe_child(failed.then(|| failed_send_row(event, guard, c)).flatten())
+                    .maybe_child((!readers.is_empty()).then(|| {
+                        read_receipts_row(
+                            &readers,
+                            &self.room_id,
+                            self.item.clone(),
+                            ui.detail_modal,
+                            guard,
+                            c,
+                        )
+                    }));
+                with_date(selectable(row, event, selection.as_deref(), ui, c))
             }
             _ => rect().into_element(),
         }
@@ -298,21 +323,29 @@ impl MessageRow {
         // One time per group, on its last bubble; a send problem always shows.
         let show_meta = group.last || pending_or_failed;
         let shows_name = !is_me && !self.is_dm && group.first;
-        // Images fill their bubble edge to edge; the text around them keeps padding.
-        let edge_to_edge = matches!(msgtype, Some(MessageType::Image(_)));
-        // Nothing but the image: no bubble around it, the time over its corner.
-        let media_only = match msgtype {
-            Some(msgtype @ MessageType::Image(img)) => {
-                crate::utils::timeline_media::caption(
-                    forward_split(msgtype).1,
-                    img.filename.as_deref(),
-                )
-                .is_none()
-                    && !shows_name
-                    && !forwarded
-            }
+        // Images and video pictures fill their bubble edge to edge; the text
+        // around them keeps padding.
+        let edge_to_edge = match msgtype {
+            Some(MessageType::Image(_)) => true,
+            Some(MessageType::Video(v)) => content::video_has_picture(v),
             _ => false,
         };
+        // A caption under the picture.
+        let has_caption = match msgtype {
+            Some(msgtype @ MessageType::Image(img)) => crate::utils::timeline_media::caption(
+                forward_split(msgtype).1,
+                img.filename.as_deref(),
+            )
+            .is_some(),
+            Some(msgtype @ MessageType::Video(v)) => crate::utils::timeline_media::caption(
+                forward_split(msgtype).1,
+                v.filename.as_deref(),
+            )
+            .is_some(),
+            _ => false,
+        };
+        // Nothing but the picture: no bubble around it, the time over its corner.
+        let media_only = edge_to_edge && !has_caption && !shows_name && !forwarded;
         let padded = move |el: Rect| {
             if edge_to_edge {
                 el.padding(Gaps::new(6., 12., 0., 12.))
@@ -357,7 +390,10 @@ impl MessageRow {
             .padding(if media_only {
                 Gaps::new_all(0.)
             } else if edge_to_edge {
-                Gaps::new(0., 0., 6., 0.)
+                // Room under the caption or time; the picture itself reaches
+                // the bubble's bottom edge.
+                let text_below = has_caption || meta.is_some();
+                Gaps::new(0., 0., if text_below { 6. } else { 0. }, 0.)
             } else {
                 Gaps::new(8., 12., 8., 12.)
             })
@@ -387,6 +423,13 @@ impl MessageRow {
             .maybe_child(meta);
 
         let reactions = super::reactions(&msg_like.reactions, self.my_user_id.as_deref());
+        // A thread's own page shows its replies instead.
+        let thread = match (&msg_like.thread_summary, &event_id) {
+            (Some(summary), Some(root)) if !ui.in_thread => {
+                thread_summary(&self.room_id, root, summary, guard, c)
+            }
+            _ => None,
+        };
         let mut action_popup = ui.action_popup;
         let item = self.item.clone();
         let align = if is_me {
@@ -405,6 +448,7 @@ impl MessageRow {
                     (!reactions.is_empty())
                         .then(|| reactions_row(&reactions, event_id, &self.action_tx, guard, c)),
                 )
+                .maybe_child(thread)
                 .into_element(),
             reply.map(|quote| self.quote_row(event, quote)),
         ))
@@ -420,6 +464,8 @@ impl MessageRow {
             AVATAR_SIZE + 8.
         };
         rect()
+            // Keyed: a reply's details load late, and the bubble after it must not remount.
+            .key("quote")
             .horizontal()
             .width(Size::fill())
             .padding(Gaps::new(
@@ -536,6 +582,68 @@ impl MessageRow {
             move || action_popup.set(Some(item.clone())),
         )
     }
+}
+
+const CHECK_SIZE: f32 = 22.;
+
+/// The row in selection mode: a check circle at its leading edge, tinted
+/// when selected. Same structure either way, so entering the mode doesn't
+/// remount the bubble.
+fn selectable(
+    row: Rect,
+    event: &EventTimelineItem,
+    selection: Option<&[String]>,
+    ui: RoomUiCtx,
+    c: AppColors,
+) -> Element {
+    let event_id = event.event_id().map(|id| id.to_string());
+    let selected = selection.is_some_and(|ids| {
+        event_id
+            .as_ref()
+            .is_some_and(|id| ids.iter().any(|s| s == id))
+    });
+    let check = selection.map(|_| {
+        let icon = if selected {
+            freya_icons::lucide::circle_check()
+        } else {
+            freya_icons::lucide::circle()
+        };
+        rect()
+            .padding(Gaps::new(0., 0., 0., 12.))
+            .child(
+                SvgViewer::new(icon)
+                    .color(if selected {
+                        c.primary
+                    } else {
+                        c.on_surface_variant
+                    })
+                    .width(Size::px(CHECK_SIZE))
+                    .height(Size::px(CHECK_SIZE)),
+            )
+            .into_element()
+    });
+    let wrapper = rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::Flex)
+        .cross_align(Alignment::Center)
+        .maybe(selected, |r| {
+            r.background((c.primary.0, c.primary.1, c.primary.2, 40u8))
+        })
+        .child(crate::ui::components::slot(check))
+        .child(rect().width(Size::flex(1.)).child(row));
+    // Android taps go through the row's gesture (`MessageGesture::attach`).
+    #[cfg(not(target_os = "android"))]
+    let wrapper = wrapper.maybe(selection.is_some(), |r| {
+        r.on_press(move |_| {
+            if let Some(event_id) = &event_id {
+                ui.toggle_selected(event_id);
+            }
+        })
+    });
+    #[cfg(target_os = "android")]
+    let _ = (event_id, ui);
+    wrapper.into_element()
 }
 
 /// "↷ Forwarded", one small line.

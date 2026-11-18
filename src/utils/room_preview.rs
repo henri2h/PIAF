@@ -98,8 +98,46 @@ pub enum SenderPrefix {
     Inviter(String),
 }
 
+/// The newest verification request seen in each room: `(ts ms, sender)`.
+/// The SDK's latest event never picks one, so a DM where someone just asked
+/// to verify moved up the list (and counted as unread) with an old preview.
+static VERIFICATION_REQUESTS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, (u64, String)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+const VERIFICATION_REQUEST: &str = "🔐 Verification request";
+
+/// Records a verification request sent in `room_id` (from the sync).
+pub fn note_verification_request(room_id: &str, sender: &str, ts_ms: u64) {
+    let mut requests = VERIFICATION_REQUESTS.lock().unwrap();
+    if requests.get(room_id).is_some_and(|(ts, _)| *ts >= ts_ms) {
+        return;
+    }
+    requests.insert(room_id.to_string(), (ts_ms, sender.to_string()));
+    drop(requests);
+    crate::utils::room_list::refresh_room("verification request", room_id);
+}
+
+/// The room's newest verification request, if newer than `latest_ts`.
+pub fn verification_request_after(room_id: &str, latest_ts: Option<u64>) -> Option<(u64, String)> {
+    VERIFICATION_REQUESTS
+        .lock()
+        .unwrap()
+        .get(room_id)
+        .filter(|(ts, _)| latest_ts.is_none_or(|latest| *ts > latest))
+        .cloned()
+}
+
 /// Preview of a room's latest event and who to attribute it to.
 pub fn last_message(room: &Room, my_user_id: Option<&str>) -> Option<(String, SenderPrefix)> {
+    let latest_ts = room
+        .latest_event()
+        .timestamp()
+        .map(|ts| u64::from(ts.get()));
+    if let Some((_, sender)) = verification_request_after(room.room_id().as_str(), latest_ts) {
+        let prefix = sender_prefix(room, my_user_id, sender);
+        return Some((VERIFICATION_REQUEST.to_string(), prefix));
+    }
     let latest = match room.latest_event() {
         LatestEventValue::RemoteInvite { inviter, .. } => {
             return Some(match inviter {
@@ -114,14 +152,17 @@ pub fn last_message(room: &Room, my_user_id: Option<&str>) -> Option<(String, Se
         _ => return None,
     };
     let (body, sender) = event_preview(latest.raw())?;
-    let prefix = if my_user_id == Some(sender.as_str()) {
+    Some((body, sender_prefix(room, my_user_id, sender)))
+}
+
+fn sender_prefix(room: &Room, my_user_id: Option<&str>, sender: String) -> SenderPrefix {
+    if my_user_id == Some(sender.as_str()) {
         SenderPrefix::Me
     } else if room.is_dm() {
         SenderPrefix::None
     } else {
         SenderPrefix::Other(sender)
-    };
-    Some((body, prefix))
+    }
 }
 
 /// Final preview line; `sender_name` is the resolved display name for `Other`.
@@ -146,6 +187,27 @@ pub fn localpart(user_id: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_verification_request_shows_until_a_newer_message() {
+        // Recorded directly: `note_verification_request` also refreshes the
+        // room list, which needs the app running.
+        VERIFICATION_REQUESTS
+            .lock()
+            .unwrap()
+            .insert("!dm:x".into(), (2_000, "@ann:x".into()));
+        assert_eq!(
+            verification_request_after("!dm:x", Some(1_000)),
+            Some((2_000, "@ann:x".into()))
+        );
+        assert_eq!(
+            verification_request_after("!dm:x", None).map(|r| r.0),
+            Some(2_000)
+        );
+        assert_eq!(verification_request_after("!dm:x", Some(3_000)), None);
+        assert_eq!(verification_request_after("!other:x", None), None);
+    }
+
     use super::*;
     use serde_json::json;
 

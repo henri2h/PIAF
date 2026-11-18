@@ -29,15 +29,8 @@ pub struct BookmarkEntry {
     pub added_ts_ms: u64,
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
 fn new_list_id() -> String {
-    format!("{}-{}", now_ms(), rand::random::<u32>())
+    format!("{}-{}", crate::utils::now_ms(), rand::random::<u32>())
 }
 
 pub async fn load_bookmarks(client: &Client) -> BookmarksEventContent {

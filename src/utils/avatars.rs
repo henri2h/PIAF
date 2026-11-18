@@ -89,8 +89,9 @@ pub async fn own(client: &Client) -> Option<Vec<u8>> {
 /// so the same person or room looks the same everywhere.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AvatarSource {
-    /// A room: a DM shows the other user, then the room's own avatar, then a
-    /// hero's.
+    /// A room: a DM shows the other user, else the room's own avatar; never
+    /// a member's (a group would look like a DM). Groups without a picture:
+    /// `components::room_avatar`.
     Room(String),
     /// A user as a member of a room: their room avatar, else their global one.
     Member { room_id: String, user_id: String },
@@ -158,7 +159,7 @@ pub async fn fetch_with(client: &Client, source: &AvatarSource) -> Option<Vec<u8
 async fn room_avatar(client: &Client, room_id: &str) -> Option<Vec<u8>> {
     use matrix_sdk::ruma::events::direct::DirectEventContent;
 
-    let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id).ok()?)?;
+    let room = crate::utils::matrix::room_of(client, room_id)?;
     // A DM shows the other user. `m.direct` is authoritative even for bridged
     // DMs, where the room may have a third member (the bridge bot).
     let direct = client
@@ -180,22 +181,7 @@ async fn room_avatar(client: &Client, room_id: &str) -> Option<Vec<u8>> {
     {
         return Some(bytes);
     }
-    if let Some(bytes) = of_room(&room).await {
-        return Some(bytes);
-    }
-    for hero in room.clone_info().heroes().iter().cloned() {
-        if let Some(uri) = hero.avatar_url
-            && let Some(bytes) = by_mxc(client, uri).await
-        {
-            return Some(bytes);
-        }
-    }
-    for member in members_with_avatar(&room, 3).await {
-        if let Some(bytes) = by_mxc(client, OwnedMxcUri::from(member.avatar)).await {
-            return Some(bytes);
-        }
-    }
-    None
+    of_room(&room).await
 }
 
 /// See [`AvatarSource::Member`]. Members are lazy-loaded with sliding sync,
@@ -203,9 +189,7 @@ async fn room_avatar(client: &Client, room_id: &str) -> Option<Vec<u8>> {
 /// not in the store: those fall back to their global profile.
 async fn member_avatar(client: &Client, room_id: &str, user_id: &str) -> Option<Vec<u8>> {
     let user = matrix_sdk::ruma::UserId::parse(user_id).ok()?;
-    let room = matrix_sdk::ruma::RoomId::parse(room_id)
-        .ok()
-        .and_then(|id| client.get_room(&id));
+    let room = crate::utils::matrix::room_of(client, room_id);
     let member_uri = match room {
         Some(room) => room
             .get_member_no_sync(&user)

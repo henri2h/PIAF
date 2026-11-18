@@ -3,7 +3,7 @@ use std::sync::Arc;
 use freya::prelude::*;
 use matrix_sdk_ui::timeline::TimelineItem;
 
-use super::focus::row_key;
+use super::focus::{is_row_key, row_key};
 use crate::ui::components::IconButton;
 use crate::utils::use_app_colors;
 
@@ -50,12 +50,15 @@ impl Component for JumpToLatest {
                 seen.set(last_key.clone());
             }
         });
+        if !shown(distance, viewport) {
+            return rect().into_element();
+        }
         let unread = {
             let messages = self.messages.read();
             let seen = seen.read();
-            let from = messages
-                .iter()
-                .rposition(|item| Some(row_key(item)) == *seen)
+            let from = seen
+                .as_deref()
+                .and_then(|key| messages.iter().rposition(|item| is_row_key(item, key)))
                 .map_or(messages.len(), |i| i + 1);
             messages[from..]
                 .iter()
@@ -64,9 +67,6 @@ impl Component for JumpToLatest {
                 .filter(|e| e.content().as_msglike().is_some())
                 .count()
         };
-        if !shown(distance, viewport) {
-            return rect().into_element();
-        }
         let button = rect()
             .corner_radius(BUTTON / 2.)
             .shadow(Shadow::new().y(2.).blur(6.).color((0, 0, 0, 60)))
@@ -95,11 +95,7 @@ impl Component for JumpToLatest {
                 .background(c.primary)
                 .child(
                     label()
-                        .text(if unread > 99 {
-                            "99+".to_string()
-                        } else {
-                            unread.to_string()
-                        })
+                        .text(crate::utils::count_label(unread as u64))
                         .font_size(11.)
                         .font_weight(FontWeight::BOLD)
                         .color(c.on_primary),

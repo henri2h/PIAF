@@ -126,18 +126,3 @@ codegen-units = 256
 # Unoptimised app crate: an edit rebuilds in ~5s instead of ~20s at opt-level 1.
 [profile.android-dev.package.piaf]
 opt-level = 0
-
-[patch."https://github.com/henri2h/freya"]
-freya                    = { path = "/home/user/dev/rust/freya/crates/freya" }
-freya-components         = { path = "/home/user/dev/rust/freya/crates/freya-components" }
-freya-core               = { path = "/home/user/dev/rust/freya/crates/freya-core" }
-freya-engine             = { path = "/home/user/dev/rust/freya/crates/freya-engine" }
-freya-material-design    = { path = "/home/user/dev/rust/freya/crates/freya-material-design" }
-freya-icons              = { path = "/home/user/dev/rust/freya/crates/freya-icons" }
-freya-metrics-plugin     = { path = "/home/user/dev/rust/freya/crates/freya-metrics-plugin" }
-freya-router             = { path = "/home/user/dev/rust/freya/crates/freya-router" }
-freya-query              = { path = "/home/user/dev/rust/freya/crates/freya-query" }
-freya-radio              = { path = "/home/user/dev/rust/freya/crates/freya-radio" }
-freya-android            = { path = "/home/user/dev/rust/freya/crates/freya-android" }
-freya-winit              = { path = "/home/user/dev/rust/freya/crates/freya-winit" }
-freya-testing            = { path = "/home/user/dev/rust/freya/crates/freya-testing" }

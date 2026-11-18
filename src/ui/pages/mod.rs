@@ -14,4 +14,5 @@ pub mod room_settings;
 pub mod search;
 pub mod settings;
 pub mod spaces;
+pub mod thread;
 pub mod welcome;

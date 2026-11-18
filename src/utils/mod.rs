@@ -4,9 +4,12 @@ pub mod bookmarks;
 pub mod bridges;
 pub mod clipboard;
 pub mod const_values;
+pub mod debounced_search;
+pub mod device_name;
 pub mod drafts;
 pub mod haptics;
 pub mod history_prefetch;
+mod hooks;
 pub mod ime;
 pub mod ime_edit;
 pub mod insets;
@@ -22,16 +25,28 @@ pub mod push;
 pub mod queries;
 pub mod reactions;
 pub mod recent_searches;
+pub mod recovery;
 pub mod room_actions;
 pub mod room_list;
 pub mod room_mailbox;
 pub mod room_preview;
 pub mod room_search;
 pub mod spaces;
+pub mod store;
 pub mod sync;
+pub mod time;
 pub mod timeline_media;
+pub mod url_preview;
 pub mod users;
+pub mod verification;
 pub mod worker;
+
+pub use hooks::{
+    bridge_watch, on_tokio, use_app_colors, use_remembered_scroll, use_watch, use_watch_tick,
+};
+pub use time::{
+    format_date_key, format_date_label, format_full_timestamp, format_ms, format_timestamp,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReceivedReaction {
@@ -45,84 +60,12 @@ pub struct ReceivedReaction {
     pub timestamp_ms: u64,
 }
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
-use freya::prelude::*;
-use futures::StreamExt;
-use tokio::sync::watch;
-
-use const_values::AppColors;
-use freya::prelude::use_theme;
-
-/// Calls `on_change` on the UI executor with each new value of a tokio watch channel.
-///
-/// `changed()` is awaited in a tokio task: polled from Freya's smol executor,
-/// tokio's coop budget re-wakes the task on every poll and spins at 100% CPU.
-/// Bound to the calling component: when it unmounts, Freya drops the UI task,
-/// which drops `_stop` and ends the tokio task right away.
-pub fn bridge_watch<T: Clone + Send + Sync + 'static>(
-    rx: &watch::Receiver<T>,
-    mut on_change: impl FnMut(T) + 'static,
-) {
-    let mut rx = rx.clone();
-    rx.mark_unchanged();
-    let (tx, mut values) = futures::channel::mpsc::unbounded::<T>();
-    let (_stop, mut stopped) = futures::channel::oneshot::channel::<()>();
-    tokio::task::spawn(async move {
-        loop {
-            tokio::select! {
-                changed = rx.changed() => {
-                    if changed.is_err() { break; }
-                    let value = rx.borrow_and_update().clone();
-                    if tx.unbounded_send(value).is_err() { break; }
-                }
-                _ = &mut stopped => break,
-            }
-        }
-    });
-    spawn(async move {
-        let _stop = _stop;
-        while let Some(value) = values.next().await {
-            on_change(value);
-        }
-    });
+/// Now, in ms since the Unix epoch.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
-
-/// Mirrors a tokio watch channel into reactive state.
-pub fn use_watch<T: Clone + Send + Sync + 'static>(rx: &watch::Receiver<T>) -> State<T> {
-    let mut state = use_state(|| rx.borrow().clone());
-    use_hook(|| bridge_watch(rx, move |value| state.set(value)));
-    state
-}
-
-/// Counts changes of a watch channel, for "something changed" signals like sync.
-/// Useful as a memo key.
-pub fn use_watch_tick<T: Clone + Send + Sync + 'static>(rx: &watch::Receiver<T>) -> State<u64> {
-    let mut tick = use_state(|| 0u64);
-    use_hook(|| bridge_watch(rx, move |_| *tick.write() += 1));
-    tick
-}
-
-/// Derives `AppColors` from the current freya theme. Use inside Component::render().
-/// Runs `future` on tokio right away; await the result from a Freya `spawn`.
-/// Bridges through a `futures` oneshot: awaiting a tokio one on Freya's smol
-/// executor freezes the UI. `None` if the task panicked.
-pub fn on_tokio<T, F>(future: F) -> impl std::future::Future<Output = Option<T>>
-where
-    T: Send + 'static,
-    F: std::future::Future<Output = T> + Send + 'static,
-{
-    let (tx, rx) = futures::channel::oneshot::channel();
-    tokio::spawn(async move {
-        let _ = tx.send(future.await);
-    });
-    async move { rx.await.ok() }
-}
-
-pub fn use_app_colors() -> AppColors {
-    let theme = use_theme();
-    AppColors::from_colors(&theme.read().colors)
-}
-use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
 
 /// Stable color for a user or room ID (avatars without a picture, sender names).
 pub fn id_color(id: &str) -> (u8, u8, u8) {
@@ -142,36 +85,13 @@ pub fn id_color(id: &str) -> (u8, u8, u8) {
     PALETTE[(hash as usize) % PALETTE.len()]
 }
 
-pub fn format_timestamp(ts: MilliSecondsSinceUnixEpoch) -> String {
-    let millis = u64::from(ts.get()) as i64;
-    let Some(dt_utc) = Utc.timestamp_millis_opt(millis).single() else {
-        return String::new();
-    };
-    let dt_local: DateTime<Local> = dt_utc.into();
-    let now = Local::now();
-    let age = now.signed_duration_since(dt_local);
-
-    if age.num_seconds() < 3600 {
-        format!("{}m", age.num_minutes().max(0))
-    } else if age.num_hours() < 24 {
-        dt_local.format("%H:%M").to_string()
-    } else if age.num_days() < 7 {
-        dt_local.format("%a").to_string()
-    } else if dt_local.year() == now.year() {
-        dt_local.format("%b %-d").to_string()
+/// A count for a badge: `99+` past 99.
+pub fn count_label(n: u64) -> String {
+    if n > 99 {
+        "99+".to_string()
     } else {
-        dt_local.format("%b %-d, %Y").to_string()
+        n.to_string()
     }
-}
-
-/// Full local date and time, e.g. "Monday 28 September 2026, 14:05" (tooltips).
-pub fn format_full_timestamp(ts: MilliSecondsSinceUnixEpoch) -> String {
-    let millis = u64::from(ts.get()) as i64;
-    let Some(dt_utc) = Utc.timestamp_millis_opt(millis).single() else {
-        return String::new();
-    };
-    let dt_local: DateTime<Local> = dt_utc.into();
-    dt_local.format("%A %-d %B %Y, %H:%M").to_string()
 }
 
 pub fn extract_urls(text: &str) -> Vec<String> {
@@ -185,44 +105,6 @@ pub fn extract_urls(text: &str) -> Vec<String> {
             }
         })
         .collect()
-}
-
-/// Returns a sortable "YYYY-MM-DD" string for the given timestamp (local time).
-
-pub fn format_date_key(ts: MilliSecondsSinceUnixEpoch) -> String {
-    let millis = u64::from(ts.get()) as i64;
-    if let Some(dt_utc) = Utc.timestamp_millis_opt(millis).single() {
-        let dt_local: DateTime<Local> = dt_utc.into();
-        dt_local.format("%Y-%m-%d").to_string()
-    } else {
-        String::new()
-    }
-}
-
-/// Returns a human-readable date label for display as a date separator.
-pub fn format_date_label(date_key: &str) -> String {
-    let today = Local::now().date_naive();
-    let yesterday = today.pred_opt().unwrap_or(today);
-
-    if let Ok(date) = NaiveDate::parse_from_str(date_key, "%Y-%m-%d") {
-        if date == today {
-            return "Today".to_string();
-        } else if date == yesterday {
-            return "Yesterday".to_string();
-        } else if today.signed_duration_since(date).num_days() < 7 {
-            // Within the last week: show weekday name
-            let dt = date.and_hms_opt(12, 0, 0).unwrap_or_default();
-            if let Some(local_dt) = Local.from_local_datetime(&dt).single() {
-                return local_dt.format("%A").to_string();
-            }
-        } else {
-            let dt = date.and_hms_opt(12, 0, 0).unwrap_or_default();
-            if let Some(local_dt) = Local.from_local_datetime(&dt).single() {
-                return local_dt.format("%B %-d, %Y").to_string();
-            }
-        }
-    }
-    date_key.to_string()
 }
 
 #[cfg(test)]

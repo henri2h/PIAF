@@ -1,8 +1,5 @@
 use freya::prelude::*;
 
-use crate::utils::avatars::AvatarSource;
-
-use crate::ui::components::Avatar;
 use crate::utils::const_values::AppColors;
 
 #[derive(PartialEq)]
@@ -23,12 +20,12 @@ impl Component for RoomStartBanner {
             .cross_align(Alignment::Center)
             .padding(Gaps::new(32., 24., 24., 24.))
             .spacing(12.)
-            .child(Avatar {
-                size: 80.,
-                source: Some(AvatarSource::Room(self.room_id.clone())),
-                name: room_name.to_string(),
-                color: crate::utils::id_color(&self.room_id),
-            })
+            .child(crate::ui::components::room_avatar_of(
+                &self.room_id,
+                &room_name,
+                80.,
+                c.surface,
+            ))
             .child(
                 label()
                     .text(room_name)

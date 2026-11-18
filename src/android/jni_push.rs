@@ -181,8 +181,7 @@ pub unsafe extern "C" fn Java_dev_piaf_app_PushReceiver_00024NativeBridge_native
     let ids = read_string(&mut env, &account).zip(read_string(&mut env, &room_id));
     let bytes = ids.and_then(|(account, room_id)| {
         with_client(&account, |client| async move {
-            let room_id = matrix_sdk::ruma::RoomId::parse(&room_id).ok()?;
-            avatars::of_room(&client.get_room(&room_id)?).await
+            avatars::of_room(&crate::utils::matrix::room_of(&client, &room_id)?).await
         })
         .flatten()
     });

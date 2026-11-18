@@ -13,6 +13,8 @@ pub struct ListItem {
     supporting: Option<String>,
     leading: Option<Element>,
     trailing: Option<Element>,
+    chevron: bool,
+    destructive: bool,
     on_press: Option<EventHandler<()>>,
 }
 
@@ -29,6 +31,8 @@ impl ListItem {
             supporting: None,
             leading: None,
             trailing: None,
+            chevron: false,
+            destructive: false,
             on_press: None,
         }
     }
@@ -54,6 +58,28 @@ impl ListItem {
         self
     }
 
+    /// A 24px icon as the leading element.
+    pub fn icon(self, icon: bytes::Bytes, color: (u8, u8, u8)) -> Self {
+        self.leading(
+            SvgViewer::new(icon)
+                .color(color)
+                .width(Size::px(24.))
+                .height(Size::px(24.)),
+        )
+    }
+
+    /// A right chevron as the trailing element (navigates somewhere).
+    pub fn chevron(mut self) -> Self {
+        self.chevron = true;
+        self
+    }
+
+    /// The headline in the error colour.
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+
     pub fn on_press(mut self, on_press: impl FnMut(()) + 'static) -> Self {
         self.on_press = Some(EventHandler::new(on_press));
         self
@@ -68,6 +94,8 @@ impl PartialEq for ListItem {
             && self.supporting == other.supporting
             && self.leading == other.leading
             && self.trailing == other.trailing
+            && self.chevron == other.chevron
+            && self.destructive == other.destructive
             && self.on_press.is_some() == other.on_press.is_some()
     }
 }
@@ -92,7 +120,11 @@ impl Component for ListItem {
             .content(Content::Flex)
             .spacing(6.)
             .cross_align(Alignment::Center)
-            .color(c.on_surface)
+            .color(if self.destructive {
+                c.error
+            } else {
+                c.on_surface
+            })
             .child(rect().width(Size::flex(1.)).child(self.headline.clone()))
             .maybe_child(self.badge.clone());
         let text = rect()
@@ -118,7 +150,13 @@ impl Component for ListItem {
             .cross_align(Alignment::Center)
             .maybe_child(self.leading.clone())
             .child(text)
-            .maybe_child(self.trailing.clone());
+            .maybe_child(self.trailing.clone())
+            .maybe_child(self.chevron.then(|| {
+                SvgViewer::new(freya_icons::lucide::chevron_right())
+                    .color(c.on_surface_variant)
+                    .width(Size::px(20.))
+                    .height(Size::px(20.))
+            }));
         match self.on_press.clone() {
             Some(on_press) => {
                 row.on_press(move |_| on_press.call(()))

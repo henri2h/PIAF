@@ -1,13 +1,10 @@
-use crate::utils::id_color;
 use freya::prelude::*;
 
-use crate::utils::avatars::AvatarSource;
 use freya_material_design::prelude::ButtonRippleExt;
 
 use super::invite_mutual_rooms::InviteMutualRooms;
 use super::room_app_bar::room_app_bar;
 use crate::app::navigation::close_room;
-use crate::ui::components::Avatar;
 use crate::utils::const_values::AppColors;
 use crate::utils::matrix::get_room;
 use crate::utils::use_app_colors;
@@ -132,7 +129,7 @@ impl Component for InviteView {
             .vertical()
             .content(Content::Flex)
             .background(c.surface)
-            .child(room_app_bar(&self.room_id, &name, false))
+            .child(room_app_bar(&self.room_id, &name, None, false))
             .child(
                 ScrollView::new()
                     .width(Size::fill())
@@ -149,12 +146,12 @@ impl Component for InviteView {
                                     .max_width(Size::px(420.))
                                     .cross_align(Alignment::Center)
                                     .spacing(16.)
-                                    .child(Avatar {
-                                        size: 88.,
-                                        source: Some(AvatarSource::Room(self.room_id.clone())),
-                                        name: name.clone(),
-                                        color: id_color(&self.room_id),
-                                    })
+                                    .child(crate::ui::components::room_avatar_of(
+                                        &self.room_id,
+                                        &name,
+                                        88.,
+                                        c.surface,
+                                    ))
                                     .child(
                                         label()
                                             .width(Size::fill())

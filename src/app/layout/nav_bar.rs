@@ -87,6 +87,7 @@ impl Component for NavBar {
                 &[
                     Route::RecontactPage,
                     Route::ArchivedPage,
+                    Route::LowPriorityPage,
                     Route::ReactionsPage,
                     Route::BookmarksPage,
                 ],
@@ -141,11 +142,7 @@ fn nav_tab(
                 .background(c.error)
                 .child(
                     label()
-                        .text(if badge > 99 {
-                            "99+".to_string()
-                        } else {
-                            badge.to_string()
-                        })
+                        .text(crate::utils::count_label(badge as u64))
                         .font_size(10.)
                         .font_weight(FontWeight::MEDIUM)
                         .color(c.on_primary),

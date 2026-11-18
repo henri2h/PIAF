@@ -3,14 +3,15 @@ use std::time::Duration;
 use freya::prelude::*;
 use freya_query::prelude::*;
 
-use crate::ui::components::{Avatar, StackedAvatar};
+use super::Avatar;
+use super::room_avatar::{room_initial, stacked};
 use crate::utils::avatars::AvatarSource;
 use crate::utils::id_color;
 use crate::utils::queries::FetchAvatarMembers;
 
-/// Avatar of a room with neither a picture nor heroes (servers only send
-/// heroes for rooms without a name): members with a picture, two stacked or
-/// one alone, else the room's initial.
+/// Avatar of a group with neither a picture nor heroes (servers only send
+/// heroes for rooms without a name): two members with a picture stacked (one
+/// with the room's initial), else the room's initial.
 #[derive(PartialEq)]
 pub(super) struct MembersAvatar {
     pub room_id: String,
@@ -29,25 +30,17 @@ impl Component for MembersAvatar {
         let members = members.read().state().ok().cloned().unwrap_or_default();
         let size = self.size;
         let source = |avatar: &str| Some(AvatarSource::Mxc(avatar.to_string()));
+        let circle = |m: &crate::utils::avatars::MemberWithAvatar| {
+            (m.name.clone(), id_color(&m.user_id), source(&m.avatar))
+        };
         match &members[..] {
-            [m1, m2, ..] => StackedAvatar {
+            [m1, m2, ..] => stacked(circle(m1), circle(m2), size, self.border_color),
+            [m] => stacked(
+                circle(m),
+                room_initial(&self.room_id, &self.name),
                 size,
-                name1: m1.name.clone(),
-                color1: id_color(&m1.user_id),
-                source1: source(&m1.avatar),
-                name2: m2.name.clone(),
-                color2: id_color(&m2.user_id),
-                source2: source(&m2.avatar),
-                border_color: self.border_color,
-            }
-            .into_element(),
-            [m] => Avatar {
-                size,
-                source: source(&m.avatar),
-                name: m.name.clone(),
-                color: id_color(&m.user_id),
-            }
-            .into_element(),
+                self.border_color,
+            ),
             [] => Avatar {
                 size,
                 source: None,

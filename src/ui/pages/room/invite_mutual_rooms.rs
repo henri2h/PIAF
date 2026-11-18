@@ -2,11 +2,10 @@ use freya::prelude::*;
 use freya_query::prelude::*;
 use matrix_sdk::RoomState;
 
-use crate::ui::components::{Avatar, ListItem};
-use crate::utils::avatars::AvatarSource;
+use crate::ui::components::ListItem;
 use crate::utils::matrix::get_room;
 use crate::utils::queries::FetchMutualRooms;
-use crate::utils::{id_color, use_app_colors};
+use crate::utils::use_app_colors;
 
 /// Rooms we already share with the person inviting us to a DM, so the invite
 /// can be told apart from spam. Nothing when there are none.
@@ -67,12 +66,9 @@ impl Component for InviteMutualRooms {
                             } else {
                                 format!("{members} members")
                             })
-                            .leading(Avatar {
-                                size: 40.,
-                                source: Some(AvatarSource::Room(room_id.clone())),
-                                name,
-                                color: id_color(&room_id),
-                            }),
+                            .leading(crate::ui::components::room_avatar_of(
+                                &room_id, &name, 40., c.surface,
+                            )),
                     )
                     .into_element()
             }))

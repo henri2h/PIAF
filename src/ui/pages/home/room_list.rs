@@ -17,7 +17,7 @@ use crate::utils::const_values::AppColors;
 use crate::utils::room_actions::{RoomAction, run};
 use crate::utils::room_list;
 use crate::utils::room_list::RoomSummary;
-use crate::utils::{use_app_colors, use_watch, use_watch_tick};
+use crate::utils::{use_app_colors, use_remembered_scroll, use_watch, use_watch_tick};
 use crate::{ROOM_MAILBOX_RX, WIDE_MODE};
 
 /// The filter bar overlaid on the list, which slides out as it scrolls.
@@ -78,6 +78,9 @@ pub struct RoomList {
     pub filter_bar: Option<FilterBarScroll>,
     /// Only these rooms (a space's), or all.
     pub scope: Option<Arc<HashSet<String>>>,
+    /// Which list this is: its scroll position is restored under this key
+    /// when it mounts again (back from a room in narrow mode).
+    pub position_key: String,
 }
 
 impl Component for RoomList {
@@ -87,7 +90,8 @@ impl Component for RoomList {
         let snapshot = use_watch(room_list::receiver());
         let mailbox_tick = use_watch_tick(ROOM_MAILBOX_RX.get().expect("not initialized"));
 
-        let scroll = use_scroll_controller(ScrollConfig::default);
+        let remembered = use_remembered_scroll(&self.position_key);
+        let (scroll, initial_y) = (remembered.scroll, remembered.initial_y);
         let sheet = use_state(|| None::<RoomSheet>);
         use_provide_context(|| RoomListCtx { scroll, sheet });
         let mut viewport_height = use_state(|| 0.0f32);
@@ -96,7 +100,7 @@ impl Component for RoomList {
         let invites_expanded = use_state(|| false);
         let bar_height = self.filter_bar.map_or(0., |bar| bar.height);
         use_list_keys(shown.clone(), scroll, viewport_height, bar_height);
-        use_chips_follow_scroll(scroll, self.filter_bar);
+        use_chips_follow_scroll(scroll, initial_y, self.filter_bar);
 
         let snapshot = snapshot.read().clone();
         let filtered_rooms = Rc::new({
@@ -218,8 +222,13 @@ impl Component for RoomList {
 /// it scrolls up ("quick return"), pixel for pixel, never further than the
 /// list has scrolled, so it is fully in place at the top. Follows the animated
 /// position, so flings move it smoothly too, without re-rendering the list.
-fn use_chips_follow_scroll(scroll: ScrollController, filter_bar: Option<FilterBarScroll>) {
-    let last_y = use_hook(|| Rc::new(std::cell::Cell::new(0f32)));
+fn use_chips_follow_scroll(
+    scroll: ScrollController,
+    initial_y: i32,
+    filter_bar: Option<FilterBarScroll>,
+) {
+    // From the restored position: the bar stays in view.
+    let last_y = use_hook(|| Rc::new(std::cell::Cell::new((initial_y as f32).min(0.))));
     use_side_effect(move || {
         let (x, y): (i32, i32) = scroll.into();
         let y = scroll

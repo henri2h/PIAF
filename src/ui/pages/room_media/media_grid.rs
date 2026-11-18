@@ -1,10 +1,20 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 
+use super::date_picker::DatePicker;
+use super::fast_scroll::FastScroll;
+use super::gallery_ctx::use_gallery_ctx;
+use super::grid_cols::{self, Pinch};
+use super::grid_layout::{
+    anchor_key, date_at, offset_of_date, offset_of_key, short_date_label, total_height,
+};
 use super::media_thumb::MediaThumb;
-use super::use_room_media::RoomMedia;
+use super::selection::Selection;
+use super::use_room_media::{HistoryState, RoomMedia};
 use super::{list_footer, use_auto_load};
 use crate::utils::timeline_media::{MediaEntry, MediaKind};
 use crate::utils::{format_date_label, use_app_colors};
@@ -14,6 +24,8 @@ const ROW_PAD: f32 = 2.0;
 /// Rows rendered beyond the viewport, in pixels.
 const OVERDRAW: f32 = 400.0;
 const MIN_CELL: f32 = 140.0;
+/// Height of the list footer (loader / load older).
+const FOOTER_H: f32 = 60.0;
 
 #[derive(Clone)]
 pub(super) enum GridRow {
@@ -41,9 +53,9 @@ pub(super) fn row_height(row: &GridRow, cell_size: f32) -> f32 {
     }
 }
 
-fn cell_size(width: f32, cols: usize) -> f32 {
+pub(super) fn cell_size(width: f32, cols: usize) -> f32 {
     if width > 0. {
-        ((width - 8.) / cols as f32 - 2.).clamp(60., 300.)
+        ((width - 8.) / cols as f32 - 2.).clamp(60., 600.)
     } else {
         120.
     }
@@ -85,36 +97,126 @@ impl Component for MediaGrid {
     fn render(&self) -> impl IntoElement {
         let _timer = crate::logging::RenderTimer::new("MediaGrid");
         let c = use_app_colors();
+        let ctx = use_gallery_ctx();
         let media = self.media;
         let selected_key = self.selected_key;
         let scroll = self.scroll;
         let mut viewport = use_state(|| Size2D::new(0., 0.));
+        let pref = use_state(grid_cols::pref);
+        let mut pinch = use_state(Pinch::default);
+        let mut scrolling = use_state(|| false);
+        let mut scroll_gen = use_state(|| 0u64);
+        // Ctrl + wheel arrives in bursts: one step per interval.
+        let last_wheel_step = use_hook(|| Rc::new(Cell::new(None::<Instant>)));
+        let first_run = use_hook(|| Rc::new(Cell::new(true)));
 
-        let cols = use_memo(move || cols_for_width(viewport.read().width));
+        let cols = use_memo(move || {
+            let width = viewport.read().width;
+            match *pref.read() {
+                Some(p) => grid_cols::clamp_cols(width, p),
+                None => cols_for_width(width),
+            }
+        });
         let rows: Memo<Rc<Vec<GridRow>>> = use_memo(move || {
-            let images: Vec<Arc<MediaEntry>> = media
-                .entries
-                .read()
-                .iter()
-                .filter(|e| e.kind() == MediaKind::Image)
-                .cloned()
-                .collect();
+            let images = ctx.visible(MediaKind::Image);
             Rc::new(build_rows(&images, *cols.read()))
         });
         use_auto_load(media, MediaKind::Image, scroll, viewport, move || {
             let cell = cell_size(viewport.read().width, *cols.read());
-            rows.read().iter().map(|r| row_height(r, cell)).sum()
+            total_height(&rows.read(), cell)
         });
+
+        // The bubble shows while the grid moves, and a moment after.
+        use_side_effect(move || {
+            let _ = Into::<(i32, i32)>::into(scroll);
+            if first_run.replace(false) {
+                return;
+            }
+            let this = *scroll_gen.peek() + 1;
+            scroll_gen.set(this);
+            if !*scrolling.peek() {
+                scrolling.set(true);
+            }
+            spawn(async move {
+                loop {
+                    timer(Duration::from_millis(700)).await;
+                    if *scroll_gen.peek() != this {
+                        return;
+                    }
+                    if scroll.is_animating() || scroll.is_dragging() {
+                        continue;
+                    }
+                    scrolling.set(false);
+                    return;
+                }
+            });
+        });
+
+        // One column step, keeping the row at the top of the viewport in view.
+        let change_cols = move |zoom_in: bool| {
+            let width = viewport.peek().width;
+            let old = *cols.peek();
+            let new = grid_cols::step_cols(width, old, zoom_in);
+            if new == old {
+                return;
+            }
+            let anchor = anchor_key(&rows.peek(), cell_size(width, old), rendered_scroll(scroll));
+            grid_cols::set_pref(new);
+            let mut pref = pref;
+            pref.set(Some(new));
+            let new_rows = build_rows(&ctx.visible(MediaKind::Image), new);
+            let target = anchor.and_then(|k| offset_of_key(&new_rows, cell_size(width, new), &k));
+            if let Some(y) = target {
+                let mut scroll = scroll;
+                scroll.stop();
+                scroll.scroll_to_y(-(y as i32));
+            }
+        };
+        let wheel = EventHandler::new(move |e: Event<WheelEventData>| {
+            if !*ctx.ctrl.peek() {
+                return;
+            }
+            e.stop_propagation();
+            let now = Instant::now();
+            if last_wheel_step
+                .get()
+                .is_some_and(|t| now.duration_since(t) < Duration::from_millis(150))
+            {
+                return;
+            }
+            if e.delta_y != 0. {
+                last_wheel_step.set(Some(now));
+                // Wheel up: bigger cells.
+                change_cols(e.delta_y > 0.);
+            }
+        });
+        let pinching = ctx.pinching;
+        let sync_pinching = move |pinch: State<Pinch>| {
+            let mut pinching = pinching;
+            if pinch.peek().is_pinching() {
+                if !*pinching.peek() {
+                    pinching.set(true);
+                }
+            } else if pinch.peek().is_empty() && *pinching.peek() {
+                // The lift that ends a pinch must not count as a tap.
+                spawn(async move {
+                    timer(Duration::from_millis(200)).await;
+                    if pinch.peek().is_empty() {
+                        pinching.set(false);
+                    }
+                });
+            }
+        };
 
         let width = viewport.read().width;
         let cols = *cols.read();
         let cell_size = cell_size(width, cols);
         let rows = rows.read().clone();
+        let selection = ctx.selection.read().clone();
 
-        // Visible window, from the scroll position (positions are negative).
-        let (_, y) = Into::<(i32, i32)>::into(scroll);
-        let top = (-y as f32 - OVERDRAW).max(0.);
-        let bottom = -y as f32 + viewport.read().height + OVERDRAW;
+        let scrolled = rendered_scroll(scroll);
+        let top = (scrolled - OVERDRAW).max(0.);
+        let bottom = scrolled + viewport.read().height + OVERDRAW;
         let mut offset = 0.;
         let (mut top_spacer, mut bottom_spacer) = (0., 0.);
         let mut visible = Vec::new();
@@ -125,29 +227,116 @@ impl Component for MediaGrid {
             } else if offset >= bottom {
                 bottom_spacer += h;
             } else {
-                visible.push(render_row(
-                    row,
-                    cell_size,
-                    cols,
-                    selected_key,
-                    c.on_surface_muted,
-                ));
+                visible.push(
+                    render_row(
+                        row,
+                        cell_size,
+                        cols,
+                        selected_key,
+                        &selection,
+                        c.on_surface_muted,
+                        ctx.jump_open,
+                    )
+                    .on_wheel(wheel.clone())
+                    .into_element(),
+                );
             }
             offset += h;
         }
+
+        let content_h = total_height(&rows, cell_size) + FOOTER_H;
+        let scrollable = (content_h - viewport.read().height).max(1.);
+        let date = date_at(&rows, cell_size, scrolled)
+            .map(|d| short_date_label(&d))
+            .unwrap_or_default();
+        let fast_scroll = FastScroll {
+            label: date,
+            visible: *scrolling.read() && !rows.is_empty(),
+            fraction: scrolled / scrollable,
+            viewport_height: viewport.read().height,
+            on_drag: EventHandler::new(move |fraction: f32| {
+                let mut scroll = scroll;
+                scroll.stop();
+                scroll.scroll_to_y(-((fraction * scrollable) as i32));
+            }),
+        };
+
+        let picker = ctx.jump_open.read().then(|| {
+            let jump_rows = rows.clone();
+            let (close, pick_close) = (ctx.jump_open, ctx.jump_open);
+            DatePicker {
+                rows: rows.clone(),
+                can_load_more: media.history(MediaKind::Image) != HistoryState::Start,
+                on_pick: EventHandler::new(move |prefix: String| {
+                    let mut pick_close = pick_close;
+                    pick_close.set(false);
+                    if let Some(y) = offset_of_date(&jump_rows, cell_size, &prefix) {
+                        let mut scroll = scroll;
+                        scroll.stop();
+                        scroll.scroll_to_y(-(y as i32));
+                    }
+                }),
+                on_load_more: EventHandler::new(move |_| media.load_more(MediaKind::Image)),
+                on_close: EventHandler::new(move |_| {
+                    let mut close = close;
+                    close.set(false);
+                }),
+            }
+            .into_element()
+        });
 
         rect()
             .expanded()
             .on_sized(move |e: Event<SizedEventData>| {
                 viewport.set_if_modified(e.area.size);
             })
+            .on_touch_start(move |e: Event<TouchEventData>| {
+                pinch.write().down(
+                    e.finger_id,
+                    (e.global_location.x as f32, e.global_location.y as f32),
+                );
+                sync_pinching(pinch);
+            })
+            // Captured: the list claims a dragging finger and stops its events.
+            .on_capture_global_pointer_move(move |e: Event<PointerEventData>| {
+                let PointerEventData::Touch(t) = &*e else {
+                    return;
+                };
+                let at = (t.global_location.x as f32, t.global_location.y as f32);
+                let step = pinch.write().moved(t.finger_id, at);
+                if let Some(zoom_in) = step {
+                    change_cols(zoom_in);
+                }
+            })
+            .on_capture_global_pointer_up(move |e: Event<PointerEventData>| {
+                if let PointerEventData::Touch(t) = &*e {
+                    pinch.write().up(t.finger_id);
+                    sync_pinching(pinch);
+                }
+            })
+            .on_touch_cancel(move |_| {
+                pinch.write().clear();
+                sync_pinching(pinch);
+            })
             .child(
                 ScrollView::new_controlled(scroll)
                     .width(Size::fill())
                     .height(Size::fill())
-                    .child(rect().width(Size::fill()).height(Size::px(top_spacer)))
+                    .child(
+                        rect()
+                            .key("top-spacer")
+                            .width(Size::fill())
+                            .height(Size::px(top_spacer))
+                            .on_wheel(wheel.clone()),
+                    )
                     .children(visible)
-                    .child(rect().width(Size::fill()).height(Size::px(bottom_spacer)))
+                    .child(
+                        rect()
+                            .key("bottom-spacer")
+                            .width(Size::fill())
+                            .height(Size::px(bottom_spacer))
+                            .on_wheel(wheel.clone()),
+                    )
                     .child(list_footer(
                         c,
                         media,
@@ -155,7 +344,20 @@ impl Component for MediaGrid {
                         rows.is_empty().then_some("No images"),
                     )),
             )
+            .child(fast_scroll)
+            .maybe_child(picker)
     }
+}
+
+/// How far the grid is scrolled as drawn, in px from the top. The controller
+/// holds the scroll's *target*: a fling or smooth wheel scroll sets it at once
+/// while the view animates towards it, so the window must follow the animated
+/// position, or rows still on screen are dropped.
+fn rendered_scroll(scroll: ScrollController) -> f32 {
+    let (x, y) = Into::<(i32, i32)>::into(scroll);
+    -scroll
+        .animated_position(freya::torin::geometry::Point2D::new(x as f32, y as f32))
+        .y
 }
 
 fn render_row(
@@ -163,24 +365,30 @@ fn render_row(
     cell_size: f32,
     cols: usize,
     selected_key: State<Option<String>>,
+    selection: &Selection,
     header_color: (u8, u8, u8),
-) -> Element {
+    jump_open: State<bool>,
+) -> Rect {
     match row {
-        GridRow::DateHeader(date_key) => rect()
-            .key(format!("header-{date_key}"))
-            .width(Size::fill())
-            .height(Size::px(HEADER_H))
-            .padding(Gaps::new(8., 12., 4., 12.))
-            .child(
-                label()
-                    .text(format_date_label(date_key))
-                    .font_size(13.)
-                    .font_weight(FontWeight::MEDIUM)
-                    .color(header_color),
-            )
-            .into_element(),
+        GridRow::DateHeader(date_key) => {
+            let mut jump_open = jump_open;
+            rect()
+                .key(format!("header-{date_key}"))
+                .width(Size::fill())
+                .height(Size::px(HEADER_H))
+                .padding(Gaps::new(8., 12., 4., 12.))
+                .on_press(move |_| jump_open.set(true))
+                .child(
+                    label()
+                        .text(format_date_label(date_key))
+                        .font_size(13.)
+                        .font_weight(FontWeight::MEDIUM)
+                        .color(header_color),
+                )
+        }
         GridRow::Images(cells) => {
             let row_key = cells.first().map(|e| e.key.as_str()).unwrap_or_default();
+            let selecting = !selection.is_empty();
             rect()
                 .key(format!("row-{row_key}"))
                 .horizontal()
@@ -198,11 +406,12 @@ fn render_row(
                             entry: entry.clone(),
                             cell_size,
                             selected_key,
+                            selected: selection.contains(&entry.key),
+                            selecting,
                         })
                         .into_element()
                 }))
                 .children((cells.len()..cols).map(|_| rect().width(Size::flex(1.)).into_element()))
-                .into_element()
         }
     }
 }
@@ -211,13 +420,131 @@ fn render_row(
 mod tests {
     use matrix_sdk::ruma::{OwnedMxcUri, events::room::MediaSource};
 
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    use freya_testing::prelude::*;
+
     use super::*;
     use crate::utils::timeline_media::MediaContent;
+
+    thread_local! {
+        /// (controller target, drawn position) per render.
+        static SEEN: RefCell<Vec<(f32, f32)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// A fling sets the controller's position to where it will end at once,
+    /// while the view draws an animated position far behind: a window taken
+    /// from the target drops rows still on screen.
+    #[test]
+    fn a_fling_runs_the_controller_ahead_of_the_drawn_position() {
+        fn app() -> impl IntoElement {
+            use_init_theme(light_theme);
+            let scroll = use_scroll_controller(ScrollConfig::default);
+            let (_, y) = Into::<(i32, i32)>::into(scroll);
+            SEEN.with(|s| s.borrow_mut().push((-y as f32, rendered_scroll(scroll))));
+            ScrollView::new_controlled(scroll)
+                .width(Size::fill())
+                .height(Size::fill())
+                .child(rect().width(Size::fill()).height(Size::px(20_000.)))
+        }
+        let (runtime, mut test) = {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let test = {
+                let _guard = runtime.enter();
+                let (mut test, _) = TestingRunner::new(app, Size2D::new(400., 800.), |_| {}, 1.0);
+                test.sync_and_update();
+                test
+            };
+            (runtime, test)
+        };
+        let _guard = runtime.enter();
+        test.press_touch((200., 700.));
+        for i in 1..=6 {
+            test.move_touch((200., 700. - 90. * i as f64));
+        }
+        test.release_touch((200., 160.));
+        test.poll(Duration::from_millis(16), Duration::from_millis(100));
+        let gap = SEEN.with(|s| {
+            s.borrow()
+                .iter()
+                .map(|(target, drawn)| target - drawn)
+                .fold(0f32, f32::max)
+        });
+        assert!(
+            gap > OVERDRAW,
+            "target ran ahead by {gap}px, less than the {OVERDRAW}px of overdraw"
+        );
+    }
+
+    /// A window of rows taken from `rendered_scroll` must cover the viewport
+    /// on every frame of a fling.
+    #[test]
+    fn a_fling_never_drops_rows_on_screen() {
+        const ROW: f32 = 100.;
+        const N: usize = 300;
+        const MARK: f32 = 77.;
+        fn app() -> impl IntoElement {
+            use_init_theme(light_theme);
+            let scroll = use_scroll_controller(ScrollConfig::default);
+            let scrolled = rendered_scroll(scroll);
+            let top = (scrolled - OVERDRAW).max(0.);
+            let bottom = scrolled + 800. + OVERDRAW;
+            let first = (top / ROW).floor() as usize;
+            let last = ((bottom / ROW).ceil() as usize).min(N);
+            ScrollView::new_controlled(scroll)
+                .width(Size::fill())
+                .height(Size::fill())
+                .child(rect().key("top").height(Size::px(first as f32 * ROW)))
+                .children((first..last).map(|i| {
+                    rect()
+                        .key(i)
+                        .width(Size::px(MARK))
+                        .height(Size::px(ROW))
+                        .into_element()
+                }))
+                .child(
+                    rect()
+                        .key("bottom")
+                        .height(Size::px((N - last) as f32 * ROW)),
+                )
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let (mut test, _) = TestingRunner::new(app, Size2D::new(400., 800.), |_| {}, 1.0);
+        test.sync_and_update();
+        let mut worst = 0f32;
+        let mut check = |test: &TestingRunner| {
+            let rows = test.find_many(|node, element| {
+                let area = Rect::try_downcast(element).map(|_| node.layout().area)?;
+                (area.width() == MARK).then_some(area)
+            });
+            let min = rows.iter().map(|a| a.min_y()).fold(f32::MAX, f32::min);
+            let max = rows.iter().map(|a| a.max_y()).fold(f32::MIN, f32::max);
+            worst = worst.max(min).max(800. - max);
+        };
+        for round in 0..4 {
+            test.press_touch((200., 700.));
+            for i in 1..=6 {
+                test.move_touch((200., 700. - 90. * i as f64));
+                test.sync_and_update();
+                check(&test);
+            }
+            test.release_touch((200., 160.));
+            for _ in 0..(if round == 3 { 120 } else { 12 }) {
+                test.poll_n(Duration::from_millis(16), 1);
+                test.sync_and_update();
+                check(&test);
+            }
+        }
+        assert!(worst <= 0., "a gap of {worst}px opened in the viewport");
+    }
 
     fn image(key: &str, date_key: &str) -> Arc<MediaEntry> {
         Arc::new(MediaEntry {
             key: key.to_string(),
             event_id: Some(key.to_string()),
+            sender_id: "@alice:example.org".to_string(),
             sender_name: "Alice".to_string(),
             timestamp: "10:00".to_string(),
             date_key: date_key.to_string(),

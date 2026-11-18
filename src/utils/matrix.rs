@@ -16,6 +16,7 @@ use std::{
 use tokio::fs;
 
 use crate::REQUESTER;
+use crate::utils::store::{self, StoreKey};
 
 pub static CLIENT: OnceLock<Client> = OnceLock::new();
 pub static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -29,8 +30,22 @@ pub fn account_dir() -> Option<&'static Path> {
 
 /// Looks up a room on the global client.
 pub fn get_room(room_id: &str) -> Option<Room> {
-    let room_id = matrix_sdk::ruma::RoomId::parse(room_id).ok()?;
-    CLIENT.get()?.get_room(&room_id)
+    room_of(CLIENT.get()?, room_id)
+}
+
+/// Looks up a room on `client` (another account's, in a push).
+pub fn room_of(client: &Client, room_id: &str) -> Option<Room> {
+    client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id).ok()?)
+}
+
+/// `user_id`'s display name in `room`, else its localpart.
+pub async fn member_name(room: &Room, user_id: &matrix_sdk::ruma::UserId) -> String {
+    room.get_member_no_sync(user_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|m| m.display_name().map(str::to_string))
+        .unwrap_or_else(|| user_id.localpart().to_string())
 }
 
 /// Whether `error` means the server no longer accepts our access token.
@@ -155,10 +170,6 @@ pub fn latest_event_ts(room: &Room) -> Option<u64> {
 pub fn my_user_id() -> Option<String> {
     CLIENT.get()?.user_id().map(|id| id.to_string())
 }
-/// Raw key of the stores. A passphrase costs a 200k-round PBKDF2 per store
-/// (4 stores, ~370ms at startup on a phone); a key opens them directly.
-type StoreKey = [u8; 32];
-
 // No `Debug`: it would print the store secrets.
 #[derive(Serialize, Deserialize)]
 struct ClientSession {
@@ -396,7 +407,7 @@ async fn sign_in(
 
     match matrix_auth
         .login_username(username, password)
-        .initial_device_display_name("persist-session client")
+        .initial_device_display_name(&crate::utils::device_name::device_name())
         .await
     {
         Ok(_) => {
@@ -468,62 +479,10 @@ async fn migrate_to_store_key(
     let client_session = &mut session.client_session;
     let db_path = client_session.db_path.clone();
     let passphrase = client_session.passphrase.clone();
-    tokio::task::spawn_blocking(move || {
-        // One thread per store: each runs a slow PBKDF2 one last time.
-        std::thread::scope(|scope| {
-            let migrations: Vec<_> = matrix_sdk_sqlite_files(&db_path)
-                .map(|path| {
-                    let passphrase = &passphrase;
-                    scope.spawn(move || rekey_store(&path, passphrase, &key))
-                })
-                .collect();
-            migrations
-                .into_iter()
-                .try_for_each(|m| m.join().map_err(|_| anyhow::anyhow!("re-key panicked"))?)
-        })
-    })
-    .await??;
+    store::rekey_stores(db_path, passphrase, key).await?;
     session.client_session.passphrase.clear();
     write_session(session_file, session).await?;
     tracing::info!("stores re-keyed");
-    Ok(())
-}
-
-/// The databases `sqlite_store` creates in `db_path`.
-fn matrix_sdk_sqlite_files(db_path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    [
-        "matrix-sdk-state.sqlite3",
-        "matrix-sdk-crypto.sqlite3",
-        "matrix-sdk-event-cache.sqlite3",
-        "matrix-sdk-media.sqlite3",
-    ]
-    .into_iter()
-    .map(|name| db_path.join(name))
-}
-
-/// Re-encrypts a store's cipher (`kv` row `cipher`) from the passphrase to `key`.
-fn rekey_store(path: &Path, passphrase: &str, key: &StoreKey) -> anyhow::Result<()> {
-    use matrix_sdk_store_encryption::StoreCipher;
-    use rusqlite::OptionalExtension;
-
-    if !path.exists() {
-        return Ok(());
-    }
-    let conn = rusqlite::Connection::open(path)?;
-    let encrypted: Option<Vec<u8>> = conn
-        .query_row("SELECT value FROM kv WHERE key = 'cipher'", [], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    // No cipher yet: the store creates one with the key.
-    let Some(encrypted) = encrypted else {
-        return Ok(());
-    };
-    if StoreCipher::import_with_key(key, &encrypted).is_ok() {
-        return Ok(());
-    }
-    let export = StoreCipher::import(passphrase, &encrypted)?.export_with_key(key)?;
-    conn.execute("UPDATE kv SET value = ?1 WHERE key = 'cipher'", (export,))?;
     Ok(())
 }
 
@@ -661,54 +620,6 @@ pub async fn create_or_get_dm(user_id: String) -> Option<String> {
     })
     .await
     .flatten()
-}
-
-#[cfg(test)]
-mod tests {
-    use matrix_sdk::SqliteCryptoStore;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn rekey_store_moves_a_passphrase_store_to_the_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let passphrase = "old passphrase";
-        let key: StoreKey = [7; 32];
-        drop(
-            SqliteCryptoStore::open(dir.path(), Some(passphrase))
-                .await
-                .unwrap(),
-        );
-
-        let db = dir.path().join("matrix-sdk-crypto.sqlite3");
-        rekey_store(&db, passphrase, &key).unwrap();
-        // Idempotent: a second run (after a crash) leaves it keyed.
-        rekey_store(&db, passphrase, &key).unwrap();
-
-        assert!(
-            SqliteCryptoStore::open_with_key(dir.path(), Some(&key))
-                .await
-                .is_ok()
-        );
-        assert!(
-            SqliteCryptoStore::open_with_key(dir.path(), Some(&[8; 32]))
-                .await
-                .is_err()
-        );
-        assert!(
-            SqliteCryptoStore::open(dir.path(), Some(passphrase))
-                .await
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn rekey_store_skips_missing_stores() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("matrix-sdk-media.sqlite3");
-        rekey_store(&missing, "passphrase", &[0; 32]).unwrap();
-        assert!(!missing.exists());
-    }
 }
 
 /// Whether `server` (a server name, or a URL) leads to a Matrix homeserver:

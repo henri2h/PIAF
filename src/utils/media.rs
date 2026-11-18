@@ -3,7 +3,8 @@
 use matrix_sdk::ruma::events::room::MediaSource;
 use tokio::fs;
 
-use crate::utils::queries::{FetchMediaContent, media_source_key};
+use crate::utils::queries::FetchMediaContent;
+pub use crate::utils::queries::media_source_key;
 
 /// MIME type of an image file, from its name's extension.
 pub fn image_mime(file_name: &str) -> mime::Mime {
@@ -103,25 +104,73 @@ pub fn share_image(stem: &str, bytes: Vec<u8>) {
     let _ = (stem, bytes);
 }
 
-/// Queues `bytes` to be sent to the room as a file message: the timeline
-/// shows it at once (local echo, with upload progress) and the send queue
-/// uploads it in the background. Run on tokio.
-pub async fn send_attachment(room_id: &str, file_name: &str, mime: &mime::Mime, bytes: Vec<u8>) {
+/// Shares several images through one system share sheet (Android); each
+/// is (file name without extension, bytes). No-op elsewhere. Blocks on JNI
+/// calls and file writes: run it on tokio.
+pub fn share_images(files: Vec<(String, Vec<u8>)>) {
+    #[cfg(target_os = "android")]
+    {
+        let files = files
+            .into_iter()
+            .map(|(stem, bytes)| {
+                let (mime, ext) = sniff_image_mime(&bytes);
+                (format!("{stem}.{ext}"), mime.to_string(), bytes)
+            })
+            .collect();
+        crate::android::share::share_files(files);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = files;
+}
+
+/// Queues `bytes` to be sent to the room as a file message, with `caption`
+/// (markdown) and `info` (a voice message's duration and waveform…): the
+/// timeline shows it at once (local echo, with upload progress) and the send
+/// queue uploads it in the background. With `thread_root`, into that thread.
+/// Run on tokio.
+pub async fn send_attachment(
+    room_id: &str,
+    thread_root: Option<&str>,
+    file_name: &str,
+    mime: &mime::Mime,
+    bytes: Vec<u8>,
+    caption: Option<String>,
+    info: Option<matrix_sdk::attachment::AttachmentInfo>,
+) {
     use matrix_sdk::attachment::AttachmentConfig;
+    use matrix_sdk::ruma::events::room::message::TextMessageEventContent;
     let Some(room) = crate::utils::matrix::get_room(room_id) else {
         tracing::warn!("attachment not sent: room not found");
         return;
     };
     let size = bytes.len();
+    let mut config = AttachmentConfig::new();
+    config.caption = caption
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| TextMessageEventContent::markdown(c.trim()));
+    config.info = info;
+    config.reply = thread_root.and_then(thread_reply);
     room.client().send_queue().enable_upload_progress(true);
     match room
         .send_queue()
-        .send_attachment(file_name, mime.clone(), bytes, AttachmentConfig::default())
+        .send_attachment(file_name, mime.clone(), bytes, config)
         .await
     {
         Ok(_) => tracing::info!(%mime, size, "attachment queued"),
         Err(e) => tracing::warn!(%mime, size, "attachment not queued: {e}"),
     }
+}
+
+/// The relation of a message sent into the thread of `root`. The reply
+/// fallback (for clients without threads) points at the root.
+fn thread_reply(root: &str) -> Option<matrix_sdk::room::reply::Reply> {
+    use matrix_sdk::room::reply::{EnforceThread, Reply};
+    use matrix_sdk::ruma::events::room::message::{AddMentions, ReplyWithinThread};
+    Some(Reply {
+        event_id: matrix_sdk::ruma::OwnedEventId::try_from(root).ok()?,
+        enforce_thread: EnforceThread::Threaded(ReplyWithinThread::No),
+        add_mentions: AddMentions::No,
+    })
 }
 
 /// Fetches `source` (from the media cache when possible) and saves it to the
@@ -134,6 +183,198 @@ pub fn download(source: &MediaSource) {
             tokio::spawn(async move { save_to_downloads(&bytes).await });
         }
     });
+}
+
+/// Opens a message's file (`name`, of type `mime`) in the app the system
+/// picks for it: on Android a video player, a document viewer… (through the
+/// FileProvider); on desktop the default application, once saved under the
+/// downloads folder.
+pub fn open(source: &MediaSource, name: String, mime: String) {
+    use freya_query::prelude::QueryCapability;
+    let key = media_source_key(source);
+    if !start_opening(&key) {
+        return;
+    }
+    freya::prelude::spawn(async move {
+        let fetched = FetchMediaContent.run(&key).await;
+        stop_opening(&key);
+        let Ok(bytes) = fetched else {
+            tracing::debug!("media download failed");
+            return;
+        };
+        #[cfg(target_os = "android")]
+        {
+            // JNI calls and the file write block: off the UI thread.
+            tokio::task::spawn_blocking(move || {
+                crate::android::share::open_file(&name, &mime, &bytes)
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = mime;
+            let path = crate::utils::on_tokio(async move { save_as(&name, &bytes).await })
+                .await
+                .flatten();
+            if let Some(path) = path {
+                freya::prelude::Platform::get().open_url(path.to_string_lossy().into_owned());
+            }
+        }
+    });
+}
+
+static OPENING: std::sync::OnceLock<tokio::sync::watch::Sender<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn opening_tx() -> &'static tokio::sync::watch::Sender<std::collections::HashSet<String>> {
+    OPENING.get_or_init(|| tokio::sync::watch::channel(Default::default()).0)
+}
+
+/// Marks `key` as being fetched; false when it already is.
+fn start_opening(key: &str) -> bool {
+    opening_tx().send_if_modified(|set| set.insert(key.to_string()))
+}
+
+fn stop_opening(key: &str) {
+    opening_tx().send_if_modified(|set| set.remove(key));
+}
+
+/// Whether the media of `media_source_key` is being fetched for opening.
+pub fn use_opening(key: &str) -> bool {
+    let set = crate::utils::use_watch(&opening_tx().subscribe());
+    let opening = set.read().contains(key);
+    opening
+}
+
+/// Plays a video: streamed by the in-app player on Android
+/// (unencrypted media on a server with authenticated media), else `open`.
+pub fn play_video(source: &MediaSource, name: String, mime: String) {
+    #[cfg(target_os = "android")]
+    if let MediaSource::Plain(mxc) = source {
+        let mxc = mxc.clone();
+        let (fallback, name, mime) = (source.clone(), name.clone(), mime.clone());
+        freya::prelude::spawn(async move {
+            let started = crate::utils::on_tokio(async move {
+                let (url, token) = stream_url(&mxc).await?;
+                tokio::task::spawn_blocking(move || {
+                    crate::android::video::play(&url, token.as_deref())
+                })
+                .await
+                .ok()
+            })
+            .await
+            .flatten();
+            if started.is_none() {
+                tracing::debug!("video streaming unavailable, downloading");
+                open(&fallback, name, mime);
+            }
+        });
+        return;
+    }
+    open(source, name, mime);
+}
+
+/// URL and access token to stream `mxc` from (authenticated media); `None`
+/// when the server doesn't support it. Run on tokio.
+#[cfg(target_os = "android")]
+async fn stream_url(mxc: &matrix_sdk::ruma::OwnedMxcUri) -> Option<(String, Option<String>)> {
+    use matrix_sdk::ruma::api::{Metadata, client::authenticated_media::get_content};
+    let client = crate::utils::matrix::CLIENT.get()?;
+    let versions = client.supported_versions().await.ok()?;
+    if !get_content::v1::Request::PATH_BUILDER.is_supported(&versions) {
+        return None;
+    }
+    let base = client.homeserver().to_string();
+    let (server, id) = mxc.parts().ok()?;
+    let url = authenticated_download_url(&base, server.as_str(), id)?;
+    Some((url, client.access_token()))
+}
+
+/// A JPEG of an unencrypted video's first frame, for videos sent without a
+/// thumbnail (bridges): Android reads it from the stream, fetching only what
+/// it needs. `None` elsewhere, for encrypted videos, or on failure. Run on
+/// tokio; cached by `queries::FetchVideoFrame`.
+pub async fn video_frame(source: &MediaSource) -> Option<Vec<u8>> {
+    #[cfg(target_os = "android")]
+    if let MediaSource::Plain(mxc) = source {
+        let (url, token) = stream_url(mxc).await?;
+        return tokio::task::spawn_blocking(move || {
+            crate::android::video::frame(&url, token.as_deref())
+        })
+        .await
+        .ok()
+        .flatten();
+    }
+    let _ = source;
+    None
+}
+
+/// The authenticated media download URL (`/_matrix/client/v1/media/download`).
+#[cfg(any(target_os = "android", test))]
+fn authenticated_download_url(
+    homeserver: &str,
+    server_name: &str,
+    media_id: &str,
+) -> Option<String> {
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.:[]".contains(c))
+    };
+    if !valid(server_name) || !valid(media_id) {
+        return None;
+    }
+    Some(format!(
+        "{}/_matrix/client/v1/media/download/{server_name}/{media_id}",
+        homeserver.trim_end_matches('/')
+    ))
+}
+
+#[cfg(test)]
+mod video_url_tests {
+    use super::authenticated_download_url as url;
+
+    #[test]
+    fn builds_the_v1_url() {
+        assert_eq!(
+            url("https://hs.example/", "example.org", "abc_DEF-1").as_deref(),
+            Some("https://hs.example/_matrix/client/v1/media/download/example.org/abc_DEF-1")
+        );
+    }
+
+    #[test]
+    fn rejects_path_tricks() {
+        assert!(url("https://hs", "a.org", "../x").is_none());
+        assert!(url("https://hs", "a.org", "").is_none());
+        assert!(url("https://hs", "a/b", "id").is_none());
+    }
+}
+
+/// Saves `bytes` under the app's downloads folder as `name` (a number added
+/// when the name is taken). Returns the file's path.
+#[cfg(not(target_os = "android"))]
+async fn save_as(name: &str, bytes: &[u8]) -> Option<std::path::PathBuf> {
+    let data_dir = crate::utils::matrix::DATA_DIR.get()?;
+    let downloads_dir = data_dir.join("downloads");
+    fs::create_dir_all(&downloads_dir).await.ok()?;
+    // A name only, never a path.
+    let name = std::path::Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("file");
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    let mut path = downloads_dir.join(name);
+    for n in 1.. {
+        if !fs::try_exists(&path).await.unwrap_or(false) {
+            break;
+        }
+        path = downloads_dir.join(format!("{stem} ({n}){ext}"));
+    }
+    fs::write(&path, bytes).await.ok()?;
+    Some(path)
 }
 
 fn media_extension(bytes: &[u8]) -> &'static str {
@@ -157,10 +398,16 @@ pub async fn save_to_downloads(bytes: &[u8]) {
     };
     let downloads_dir = data_dir.join("downloads");
     let _ = fs::create_dir_all(&downloads_dir).await;
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
+    // Several saves in the same millisecond must not overwrite each other.
+    static LAST_TS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = crate::utils::now_ms();
+    let ts = match LAST_TS.try_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |last| Some(now.max(last + 1)),
+    ) {
+        Ok(last) | Err(last) => now.max(last + 1),
+    };
     let ext = media_extension(bytes);
     let path = downloads_dir.join(format!("media_{}.{}", ts, ext));
     let _ = fs::write(&path, bytes).await;
@@ -301,5 +548,98 @@ mod tests {
         assert_eq!(format_media_duration(Duration::from_secs(3600)), "1:00:00");
         assert_eq!(format_media_duration(Duration::from_secs(3661)), "1:01:01");
         assert_eq!(format_media_duration(Duration::from_secs(7322)), "2:02:02");
+    }
+}
+
+/// Bars of a voice message's waveform (MSC1767).
+pub const WAVEFORM_BARS: usize = 100;
+
+/// A recording's amplitudes (`getMaxAmplitude`, 0..32767) as at most
+/// [`WAVEFORM_BARS`] values in 0..=1024: each the peak of its slice, scaled
+/// so the loudest is 1024.
+pub fn downsample_waveform(amplitudes: &[i32]) -> Vec<u16> {
+    if amplitudes.is_empty() {
+        return Vec::new();
+    }
+    let bars = amplitudes.len().min(WAVEFORM_BARS);
+    let peaks: Vec<i32> = (0..bars)
+        .map(|i| {
+            let start = i * amplitudes.len() / bars;
+            let end = ((i + 1) * amplitudes.len() / bars).max(start + 1);
+            amplitudes[start..end]
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(0)
+                .max(0)
+        })
+        .collect();
+    let loudest = peaks.iter().copied().max().unwrap_or(0);
+    if loudest == 0 {
+        return vec![0; bars];
+    }
+    peaks
+        .iter()
+        .map(|&p| (p as i64 * 1024 / loudest as i64) as u16)
+        .collect()
+}
+
+/// A clip that stopped at (about) its end: played through.
+pub fn playback_finished(position_ms: u64, duration_ms: u64, playing: bool) -> bool {
+    !playing && duration_ms > 0 && position_ms + 300 >= duration_ms
+}
+
+/// Queues a voice message (`audio/mp4`): `m.audio` with the MSC3245 voice
+/// marker, its duration and waveform. Run on tokio.
+pub async fn send_voice(
+    room_id: &str,
+    thread_root: Option<&str>,
+    bytes: Vec<u8>,
+    duration_ms: u64,
+    waveform: Vec<u16>,
+) {
+    use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo};
+    let info = AttachmentInfo::Voice(BaseAudioInfo {
+        duration: Some(std::time::Duration::from_millis(duration_ms)),
+        size: matrix_sdk::ruma::UInt::new(bytes.len() as u64),
+        waveform: Some(waveform.iter().map(|&v| v as f32 / 1024.).collect()),
+    });
+    let mime: mime::Mime = "audio/mp4".parse().expect("valid mime");
+    let name = "Voice message.m4a";
+    send_attachment(room_id, thread_root, name, &mime, bytes, None, Some(info)).await;
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::{WAVEFORM_BARS, downsample_waveform, playback_finished};
+
+    #[test]
+    fn short_recordings_keep_one_bar_per_sample() {
+        assert_eq!(downsample_waveform(&[0, 100, 200]), vec![0, 512, 1024]);
+        assert!(downsample_waveform(&[]).is_empty());
+        assert_eq!(downsample_waveform(&[0, 0]), vec![0, 0]);
+    }
+
+    #[test]
+    fn long_recordings_take_the_peak_of_each_slice() {
+        let amplitudes: Vec<i32> = (0..1000).map(|i| i % 10).collect();
+        let bars = downsample_waveform(&amplitudes);
+        assert_eq!(bars.len(), WAVEFORM_BARS);
+        assert!(bars.iter().all(|&b| b == 1024));
+        let mut amplitudes = vec![1; 250];
+        amplitudes[3] = 32767;
+        let bars = downsample_waveform(&amplitudes);
+        assert_eq!(bars.len(), WAVEFORM_BARS);
+        assert_eq!(bars[1], 1024);
+        assert_eq!(bars[50], 0);
+        assert!(bars.iter().all(|&b| b <= 1024));
+    }
+
+    #[test]
+    fn finished_only_when_stopped_at_the_end() {
+        assert!(playback_finished(9_900, 10_000, false));
+        assert!(!playback_finished(9_900, 10_000, true));
+        assert!(!playback_finished(4_000, 10_000, false));
+        assert!(!playback_finished(0, 0, false));
     }
 }

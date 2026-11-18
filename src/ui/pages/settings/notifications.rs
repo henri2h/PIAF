@@ -253,21 +253,12 @@ fn notifications_content(
     if !pusher_list.is_empty() {
         col = col.child(super::section_heading("Registered Sessions", c));
         for (device_name, pushkey, _app_id, last_seen_ts) in &pusher_list {
-            let key_display = if pushkey.len() > 48 {
-                format!("{}…", &pushkey[..48])
-            } else {
-                pushkey.clone()
+            let key_display = match pushkey.char_indices().nth(48) {
+                Some((cut, _)) => format!("{}…", &pushkey[..cut]),
+                None => pushkey.clone(),
             };
             let ts_display = last_seen_ts
-                .map(|ms| {
-                    use matrix_sdk::ruma::UInt;
-                    if let Some(u) = UInt::new(ms) {
-                        let ts = matrix_sdk::ruma::MilliSecondsSinceUnixEpoch(u);
-                        format!("Last active: {}", crate::utils::format_timestamp(ts))
-                    } else {
-                        "Last active: unknown".to_string()
-                    }
-                })
+                .map(|ms| format!("Last active: {}", crate::utils::format_ms(ms)))
                 .unwrap_or_else(|| "Last active: unknown".to_string());
             col = col.child(
                 rect()

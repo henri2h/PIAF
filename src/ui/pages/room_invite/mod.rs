@@ -5,7 +5,7 @@ use freya::prelude::*;
 use crate::ui::components::picked_users;
 use freya_icons::lucide;
 
-use crate::ui::components::{PersonRow, SearchBox, TopAppBar};
+use crate::ui::components::{PersonRow, SearchBox, TopAppBar, slot};
 use crate::ui::pages::new_chat::use_user_search::{UserSearch, use_user_search};
 use crate::utils::users::UserInfo;
 use crate::utils::{on_tokio, use_app_colors};
@@ -169,13 +169,15 @@ impl Component for RoomInvite {
                         auto_focus: true,
                     }),
             )
-            .maybe_child(chips)
-            .maybe_child(error.read().clone().map(|e| {
+            // Slots: the results list must not remount when these appear.
+            .child(slot(chips.map(|chips| chips.into_element())))
+            .child(slot(error.read().clone().map(|e| {
                 rect()
                     .width(Size::fill())
                     .padding(Gaps::new(0., 16., 8., 16.))
                     .child(label().text(e).font_size(13.).color(c.error))
-            }))
+                    .into_element()
+            })))
             .child(results)
             .maybe_child((count > 0).then(|| {
                 rect()

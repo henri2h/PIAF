@@ -19,13 +19,6 @@ const NOTIFY_MAX_AGE_MS: u64 = 5 * 60 * 1000;
 /// When this client session started (ms since epoch); older events never notify.
 static NOTIFY_SINCE_MS: AtomicU64 = AtomicU64::new(0);
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 /// Desktop notification gate: only messages sent since this session started,
 /// still fresh, and only while the window is in the background.
 fn should_notify(event_ts_ms: u64, now_ms: u64, since_ms: u64, app_focused: bool) -> bool {
@@ -39,7 +32,7 @@ pub fn register(client: &Client) {
     if NOTIFICATION_HANDLER_GUARD.set(()).is_err() {
         return;
     }
-    NOTIFY_SINCE_MS.store(now_ms(), Ordering::Relaxed);
+    NOTIFY_SINCE_MS.store(crate::utils::now_ms(), Ordering::Relaxed);
     client.add_event_handler(
         |ev: OriginalSyncMessageLikeEvent<RoomMessageEventContent>,
          room: Room,
@@ -86,7 +79,7 @@ async fn send_desktop_notification(
     let event_ts_ms: u64 = ev.origin_server_ts.0.into();
     if !should_notify(
         event_ts_ms,
-        now_ms(),
+        crate::utils::now_ms(),
         NOTIFY_SINCE_MS.load(Ordering::Relaxed),
         crate::APP_FOCUSED.load(Ordering::Relaxed),
     ) {
@@ -107,13 +100,7 @@ async fn send_desktop_notification(
         .cached_display_name()
         .map(|n| n.to_string())
         .unwrap_or_else(|| room.room_id().to_string());
-    let sender_name = room
-        .get_member_no_sync(&ev.sender)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|m| m.display_name().map(|s| s.to_string()))
-        .unwrap_or_else(|| ev.sender.localpart().to_string());
+    let sender_name = crate::utils::matrix::member_name(&room, &ev.sender).await;
 
     let body = match &ev.content.msgtype {
         MessageType::Emote(e) => format!("* {} {}", sender_name, e.body),

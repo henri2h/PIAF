@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -170,14 +171,14 @@ impl Component for RoomSettings {
 
 fn avatar_viewer_page(mxc: String, selected_key: State<Option<String>>) -> Element {
     MediaViewer {
-        items: vec![MediaViewerItem {
+        items: Rc::from([MediaViewerItem {
             key: AVATAR_KEY.to_string(),
             source: ViewerSource::Remote(MediaSource::Plain(mxc.into())),
             info: None,
             caption: None,
             blurhash: None,
             thumbnail_source: None,
-        }],
+        }]),
         selected_key,
         on_load_more: None,
         on_show_in_chat: None,
@@ -451,13 +452,7 @@ fn section_label(text: &str, c: AppColors) -> Element {
     rect()
         .width(Size::fill())
         .padding(Gaps::new(16., 16., 4., 16.))
-        .child(
-            label()
-                .text(text.to_string())
-                .font_size(12.)
-                .font_weight(FontWeight::MEDIUM)
-                .color(c.primary),
-        )
+        .child(crate::ui::components::section_label(text, c))
         .into_element()
 }
 

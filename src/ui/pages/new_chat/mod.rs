@@ -2,7 +2,7 @@ use freya::prelude::*;
 
 use crate::{
     Route,
-    ui::components::{M3ListItem, PersonRow, SearchBox, TopAppBar},
+    ui::components::{ListItem, PersonRow, SearchBox, TopAppBar},
     utils::use_app_colors,
 };
 
@@ -54,16 +54,12 @@ impl Component for NewChat {
             .background(c.surface)
             .child(TopAppBar::new("New Chat"))
             // "Create a group" list item
-            .child(M3ListItem {
-                icon: freya_icons::lucide::users(),
-                item_label: "Create a group".to_string(),
-                sublabel: None,
-                icon_color: c.primary,
-                destructive: false,
-                on_press: EventHandler::new(|_| {
-                    crate::app::navigation::push(Route::NewGroup);
-                }),
-            })
+            .child(
+                ListItem::new("Create a group")
+                    .icon(freya_icons::lucide::users(), c.primary)
+                    .chevron()
+                    .on_press(|_| crate::app::navigation::push(Route::NewGroup)),
+            )
             // Divider + section label
             .child(
                 rect()

@@ -47,6 +47,18 @@ impl SearchFilter {
     }
 }
 
+/// `text` with its match of `query` (see [`find_match`]) in bold.
+pub fn highlight_match(text: &str, query: &str) -> freya::prelude::Paragraph {
+    use freya::prelude::*;
+    match find_match(text, query) {
+        Some((start, end)) => paragraph()
+            .span(Span::new(text[..start].to_string()))
+            .span(Span::new(text[start..end].to_string()).font_weight(FontWeight::BOLD))
+            .span(Span::new(text[end..].to_string())),
+        None => paragraph().span(text.to_string()),
+    }
+}
+
 /// Byte range of `query` in `name`, ignoring case; `None` without a match.
 pub fn find_match(name: &str, query: &str) -> Option<(usize, usize)> {
     let query: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();

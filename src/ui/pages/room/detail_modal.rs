@@ -5,7 +5,7 @@ use freya::prelude::*;
 use crate::utils::avatars::AvatarSource;
 use matrix_sdk_ui::timeline::{TimelineItem, TimelineItemContent};
 
-use crate::ui::components::{Avatar, Chip, bottom_sheet};
+use crate::ui::components::{Avatar, Chip, adaptive_sheet};
 use crate::utils::queries::use_member_name;
 use crate::utils::{format_timestamp, id_color, use_app_colors};
 
@@ -26,6 +26,11 @@ impl Component for DetailModalOverlay {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
         let show_source = use_state(|| false);
+        // The content's natural height. Freya's ScrollView sized `auto` with a
+        // `max_height` mispositions (and mis-clips) its content once the content
+        // grows past the max (Show source), drawing it outside the sheet: it gets
+        // an explicit height instead.
+        let mut content_h = use_state(|| 0f32);
         let modal_item = self.modal.read().clone();
         let room_id = self.room_id.clone();
         let mut modal = self.modal;
@@ -49,36 +54,31 @@ impl Component for DetailModalOverlay {
             .child(reactions_section(&item, &room_id, c))
             .child(source_section(&item, show_source, c));
 
-        // Android: a bottom sheet, the mobile way to show details.
-        if cfg!(target_os = "android") {
-            return bottom_sheet(c, move || modal.set(None))
-                .title("Message details")
-                .child(
-                    ScrollView::new()
-                        .width(Size::fill())
-                        .max_height(Size::window_percent(65.))
-                        .height(Size::auto())
-                        .child(body.padding(Gaps::new(0., 24., 16., 24.))),
-                )
-                .into_element();
-        }
-
-        Popup::new()
-            .on_close_request(move |_| modal.set(None))
-            .child(
-                label()
-                    .text("Message details")
-                    .font_size(18.)
-                    .font_weight(FontWeight::BOLD)
-                    .color(c.on_surface),
-            )
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::px(440.))
-                    .child(body),
-            )
-            .into_element()
+        let scroll = if cfg!(target_os = "android") {
+            ScrollView::new()
+                .width(Size::fill())
+                .height(Size::px(*content_h.read()))
+                .max_height(Size::window_percent(65.))
+                .child(body.padding(Gaps::new(0., 24., 16., 24.)).on_sized(
+                    move |e: Event<SizedEventData>| {
+                        let h = e.area.height();
+                        if (*content_h.peek() - h).abs() > 0.5 {
+                            content_h.set(h);
+                        }
+                    },
+                ))
+        } else {
+            ScrollView::new()
+                .width(Size::fill())
+                .height(Size::px(440.))
+                .child(body)
+        };
+        adaptive_sheet(
+            c,
+            Some("Message details"),
+            move || modal.set(None),
+            [scroll.into()],
+        )
     }
 }
 

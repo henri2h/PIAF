@@ -55,6 +55,9 @@ class MainActivity : NativeActivity() {
         ImeBridge.attach(ime)
         AttachmentPicker.attach(this)
         ShareSheet.attach(this)
+        AudioRecorder.attach(this)
+        AudioPlayer.attach(this)
+        VideoActivity.attach(this)
 
         RoomNotifications.ensureChannel(this)
         requestNotificationPermission()

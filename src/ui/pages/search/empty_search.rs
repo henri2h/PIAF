@@ -2,11 +2,10 @@ use freya::prelude::*;
 use freya_icons::lucide;
 
 use crate::app::navigation::navigate_to_room;
-use crate::ui::components::{Avatar, HoverableExt, IconButton, empty_state};
-use crate::utils::avatars::AvatarSource;
+use crate::ui::components::{HoverableExt, IconButton, empty_state};
 use crate::utils::const_values::AppColors;
 use crate::utils::room_list::RoomSummary;
-use crate::utils::{id_color, recent_searches, room_list, use_app_colors, use_watch};
+use crate::utils::{recent_searches, room_list, use_app_colors, use_watch};
 
 /// How many recent chats the empty search offers.
 const RECENT_CHATS: usize = 10;
@@ -129,14 +128,7 @@ fn header(title: &'static str, trailing: Option<Element>, c: AppColors) -> Eleme
         .content(Content::Flex)
         .cross_align(Alignment::Center)
         .padding(Gaps::new(8., 8., 0., 20.))
-        .child(
-            label()
-                .width(Size::flex(1.))
-                .text(title)
-                .font_size(13.)
-                .font_weight(FontWeight::MEDIUM)
-                .color(c.primary),
-        )
+        .child(crate::ui::components::section_label(title, c).width(Size::flex(1.)))
         .maybe_child(trailing)
         .into()
 }
@@ -150,12 +142,12 @@ fn chat(room: &RoomSummary, c: AppColors) -> Element {
         .padding(Gaps::new(6., 4., 6., 4.))
         .spacing(6.)
         .on_press(move |_| navigate_to_room(room_id.clone()))
-        .child(Avatar {
-            size: 56.,
-            source: Some(AvatarSource::Room(room.room_id.clone())),
-            name: room.name.clone(),
-            color: id_color(&room.room_id),
-        })
+        .child(crate::ui::components::room_avatar_of(
+            &room.room_id,
+            &room.name,
+            56.,
+            c.surface,
+        ))
         .child(
             label()
                 .width(Size::fill())

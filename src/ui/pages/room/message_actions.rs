@@ -8,7 +8,7 @@ use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk_ui::timeline::TimelineItem;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::ui::components::{HoverableExt, ListItem};
+use crate::ui::components::{HoverableExt, ListItem, adaptive_sheet};
 use crate::utils::bookmarks::BookmarkEntry;
 use crate::utils::const_values::AppColors;
 use crate::utils::haptics::{self, Haptic};
@@ -118,6 +118,25 @@ pub(super) fn message_actions(
             run: Box::new(move || ui.reply(reply_to.clone())),
         });
     }
+    // Not from a thread's page, nor for a reply already in a thread.
+    let in_a_thread = event
+        .content()
+        .as_msglike()
+        .is_some_and(|m| m.thread_root.is_some());
+    if !ui.in_thread
+        && !in_a_thread
+        && let Some(root) = event_id.clone()
+    {
+        let room_id = room_id.to_string();
+        actions.push(Action {
+            icon: freya_icons::lucide::messages_square(),
+            label: "Reply in thread",
+            destructive: false,
+            run: Box::new(move || {
+                crate::ui::pages::thread::reply_in_thread(room_id.clone(), root.clone())
+            }),
+        });
+    }
     let text = match message.msgtype() {
         MessageType::Text(t) => Some(t.body.clone()),
         MessageType::Notice(n) => Some(n.body.clone()),
@@ -132,6 +151,30 @@ pub(super) fn message_actions(
             run: Box::new(move || {
                 let _ = Clipboard::set(text.clone());
             }),
+        });
+    }
+    {
+        let mut forward = ui.forward;
+        let msgtype = message.msgtype().clone();
+        actions.push(Action {
+            icon: freya_icons::lucide::forward(),
+            label: "Forward",
+            destructive: false,
+            run: Box::new(move || forward.set(Some(vec![msgtype.clone()]))),
+        });
+    }
+    #[cfg(target_os = "android")]
+    {
+        let picked = super::message_ops::Picked {
+            sender_id: event.sender().to_string(),
+            sender: sender_name(event),
+            msgtype: message.msgtype().clone(),
+        };
+        actions.push(Action {
+            icon: freya_icons::lucide::share_2(),
+            label: "Share",
+            destructive: false,
+            run: Box::new(move || super::message_ops::share(vec![picked.clone()])),
         });
     }
     if is_me
@@ -161,10 +204,7 @@ pub(super) fn message_actions(
             label: "Bookmark",
             destructive: false,
             run: Box::new(move || {
-                let added_ts_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
+                let added_ts_ms = crate::utils::now_ms();
                 bookmark_picker.set(Some(BookmarkEntry {
                     room_id: room_id.clone(),
                     event_id: event_id.clone(),
@@ -174,6 +214,32 @@ pub(super) fn message_actions(
                     added_ts_ms,
                 }));
             }),
+        });
+    }
+    if let Some(event_id) = event_id.clone()
+        && ui.rights.read().can_pin
+    {
+        let pinned = super::message_ops::is_pinned(room_id, &event_id);
+        let room_id = room_id.to_string();
+        actions.push(Action {
+            icon: if pinned {
+                freya_icons::lucide::pin_off()
+            } else {
+                freya_icons::lucide::pin()
+            },
+            label: if pinned { "Unpin" } else { "Pin" },
+            destructive: false,
+            run: Box::new(move || {
+                super::message_ops::set_pinned(ui, room_id.clone(), event_id.clone(), !pinned)
+            }),
+        });
+    }
+    if let Some(event_id) = event_id.clone() {
+        actions.push(Action {
+            icon: freya_icons::lucide::list_checks(),
+            label: "Select",
+            destructive: false,
+            run: Box::new(move || ui.toggle_selected(&event_id)),
         });
     }
     {
@@ -227,16 +293,10 @@ pub(super) fn message_actions(
         .into_element()
     });
 
-    #[cfg(target_os = "android")]
-    let menu = crate::ui::components::bottom_sheet(c, move || open.set(None))
-        .child(emoji_row)
-        .children(rows)
-        .into_element();
-    #[cfg(not(target_os = "android"))]
-    let menu = Popup::new()
-        .on_close_request(move |_| open.set(None))
-        .child(emoji_row)
-        .children(rows)
-        .into_element();
-    Some(menu)
+    Some(adaptive_sheet(
+        c,
+        None,
+        move || open.set(None),
+        std::iter::once(emoji_row.into_element()).chain(rows.map(IntoElement::into_element)),
+    ))
 }

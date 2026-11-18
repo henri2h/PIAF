@@ -1,5 +1,3 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use freya::prelude::*;
@@ -9,6 +7,7 @@ use crate::ui::components::HoverableExt;
 use super::search::{MessageResult, SearchFilter, search_messages_remote, search_rooms_local};
 use super::search_tile::{MessageSearchTile, RoomSearchTile, UserSearchTile};
 use crate::utils::const_values::AppColors;
+use crate::utils::debounced_search::{SearchVersion, Ticket, use_debounced_search};
 use crate::utils::matrix::CLIENT;
 use crate::utils::use_app_colors;
 use crate::utils::users::UserInfo;
@@ -20,7 +19,7 @@ const DEBOUNCE: Duration = Duration::from_millis(400);
 ///
 /// Each section loads independently: rooms resolve instantly (client-side
 /// filter), people and messages hit the server concurrently. Input is
-/// debounced by 400ms; a version counter discards results from stale
+/// debounced by 400ms; a search ticket discards results from stale
 /// in-flight queries when the text changes again before they land.
 pub struct SearchResults {
     pub search: State<String>,
@@ -55,10 +54,6 @@ impl Component for SearchResults {
             }
         });
 
-        // Non-reactive counter: bumping it inside a `use_side_effect_with_deps`
-        // closure must not itself be a reactive dependency, or it would
-        // re-trigger the effect it's guarding.
-        let search_ver: Arc<AtomicU64> = use_hook(|| Arc::new(AtomicU64::new(0)));
         let mut room_results: State<Vec<(String, String)>> = use_state(Vec::new);
         let mut user_results: State<Vec<UserInfo>> = use_state(Vec::new);
         let mut msg_results: State<Vec<MessageResult>> = use_state(Vec::new);
@@ -68,15 +63,10 @@ impl Component for SearchResults {
         let mut msg_next_batch: State<Option<String>> = use_state(|| None);
         let mut msgs_loading_more: State<bool> = use_state(|| false);
 
-        use_side_effect_with_deps(&(query_text.clone(), filter), {
-            let search_ver = search_ver.clone();
-            move |(query, filter): &(String, SearchFilter)| {
-                let (query, filter) = (query.clone(), *filter);
-                // One section alone shows more of it.
-                let many = filter != SearchFilter::All;
-                // Always bump version first so in-flight stale tasks are invalidated.
-                let ver = search_ver.fetch_add(1, Ordering::Relaxed) + 1;
-                let sv = search_ver.clone();
+        let search_ver = use_debounced_search(
+            &(query_text.clone(), filter),
+            DEBOUNCE,
+            move |(query, _): &(String, SearchFilter)| {
                 if query.trim().is_empty() {
                     *room_results.write() = vec![];
                     *user_results.write() = vec![];
@@ -86,75 +76,71 @@ impl Component for SearchResults {
                     *msgs_searching.write() = false;
                     *msg_next_batch.write() = None;
                     *msgs_loading_more.write() = false;
-                    return;
+                    return false;
                 }
                 *searching.write() = true;
-                spawn(async move {
-                    timer(DEBOUNCE).await;
-                    if sv.load(Ordering::Relaxed) != ver {
-                        return;
-                    }
-                    *searching.write() = false;
-                    // Reset pagination from any previous search.
-                    *msg_next_batch.write() = None;
-                    *msgs_loading_more.write() = false;
+                true
+            },
+            move |(query, filter): (String, SearchFilter), ticket: Ticket| async move {
+                // One section alone shows more of it.
+                let many = filter != SearchFilter::All;
+                *searching.write() = false;
+                // Reset pagination from any previous search.
+                *msg_next_batch.write() = None;
+                *msgs_loading_more.write() = false;
 
-                    let Some(client) = CLIENT.get().cloned() else {
-                        return;
-                    };
+                let Some(client) = CLIENT.get().cloned() else {
+                    return;
+                };
 
-                    // 1. Rooms — client-side, instant.
-                    *room_results.write() = if filter.shows(SearchFilter::Rooms) {
-                        search_rooms_local(&client, &query, if many { 50 } else { 8 })
-                            .into_iter()
-                            .map(|r| (r.room_id, r.display_name))
-                            .collect()
-                    } else {
-                        vec![]
-                    };
+                // 1. Rooms: client-side, instant.
+                *room_results.write() = if filter.shows(SearchFilter::Rooms) {
+                    search_rooms_local(&client, &query, if many { 50 } else { 8 })
+                        .into_iter()
+                        .map(|r| (r.room_id, r.display_name))
+                        .collect()
+                } else {
+                    vec![]
+                };
 
-                    // 2. Users — server-side, runs concurrently.
-                    if filter.shows(SearchFilter::People) {
-                        *users_searching.write() = true;
-                        let sv_u = sv.clone();
-                        let q_u = query.clone();
-                        let client_u = client.clone();
-                        let rx_u = crate::utils::on_tokio(async move {
-                            crate::utils::users::search(&client_u, &q_u, if many { 30 } else { 5 })
-                                .await
-                        });
-                        spawn(async move {
-                            let results = rx_u.await.unwrap_or_default();
-                            if sv_u.load(Ordering::Relaxed) == ver {
-                                *user_results.write() = results;
-                                *users_searching.write() = false;
-                            }
-                        });
-                    } else {
-                        *user_results.write() = vec![];
-                    }
-
-                    // 3. Messages — server-side, runs concurrently.
-                    if !filter.shows(SearchFilter::Messages) {
-                        *msg_results.write() = vec![];
-                        return;
-                    }
-                    *msgs_searching.write() = true;
-                    let sv_m = sv.clone();
-                    let rx_m = crate::utils::on_tokio(async move {
-                        search_messages_remote(client, query, None).await
+                // 2. Users: server-side, runs concurrently.
+                if filter.shows(SearchFilter::People) {
+                    *users_searching.write() = true;
+                    let (ticket_u, q_u, client_u) = (ticket.clone(), query.clone(), client.clone());
+                    let rx_u = crate::utils::on_tokio(async move {
+                        crate::utils::users::search(&client_u, &q_u, if many { 30 } else { 5 })
+                            .await
                     });
                     spawn(async move {
-                        let (results, next_batch) = rx_m.await.unwrap_or_default();
-                        if sv_m.load(Ordering::Relaxed) == ver {
-                            *msg_results.write() = results;
-                            *msg_next_batch.write() = next_batch;
-                            *msgs_searching.write() = false;
+                        let results = rx_u.await.unwrap_or_default();
+                        if ticket_u.is_current() {
+                            *user_results.write() = results;
+                            *users_searching.write() = false;
                         }
                     });
+                } else {
+                    *user_results.write() = vec![];
+                }
+
+                // 3. Messages: server-side, runs concurrently.
+                if !filter.shows(SearchFilter::Messages) {
+                    *msg_results.write() = vec![];
+                    return;
+                }
+                *msgs_searching.write() = true;
+                let rx_m = crate::utils::on_tokio(async move {
+                    search_messages_remote(client, query, None).await
                 });
-            }
-        });
+                spawn(async move {
+                    let (results, next_batch) = rx_m.await.unwrap_or_default();
+                    if ticket.is_current() {
+                        *msg_results.write() = results;
+                        *msg_next_batch.write() = next_batch;
+                        *msgs_searching.write() = false;
+                    }
+                });
+            },
+        );
 
         if *searching.read() {
             return rect()
@@ -194,7 +180,7 @@ impl Component for SearchResults {
 /// there's nothing more to fetch.
 fn load_more_footer(
     c: AppColors,
-    search_ver: &Arc<AtomicU64>,
+    search_ver: &SearchVersion,
     query_text: &str,
     mut msg_next_batch: State<Option<String>>,
     mut msgs_loading_more: State<bool>,
@@ -204,8 +190,7 @@ fn load_more_footer(
         return Some(section_loader(c));
     }
     let next_token = msg_next_batch.read().clone()?;
-    let sv = search_ver.clone();
-    let ver = sv.load(Ordering::Relaxed);
+    let ticket = search_ver.current();
     let query_for_more = query_text.to_string();
     let client_lm = CLIENT.get().cloned();
     Some(
@@ -218,7 +203,7 @@ fn load_more_footer(
                     return;
                 };
                 *msgs_loading_more.write() = true;
-                let sv2 = sv.clone();
+                let ticket = ticket.clone();
                 let q = query_for_more.clone();
                 let token = next_token.clone();
                 let rx = crate::utils::on_tokio(async move {
@@ -226,7 +211,7 @@ fn load_more_footer(
                 });
                 spawn(async move {
                     let (results, new_next) = rx.await.unwrap_or_default();
-                    if sv2.load(Ordering::Relaxed) == ver {
+                    if ticket.is_current() {
                         msg_results.write().extend(results);
                         *msg_next_batch.write() = new_next;
                         *msgs_loading_more.write() = false;
@@ -337,7 +322,7 @@ fn section_header(title: &'static str, c: AppColors) -> Element {
     rect()
         .width(Size::fill())
         .padding(Gaps::new(12., 16., 4., 16.))
-        .child(label().text(title).font_size(12.).color(c.on_surface_muted))
+        .child(crate::ui::components::section_label(title, c))
         .into()
 }
 

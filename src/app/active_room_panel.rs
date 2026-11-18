@@ -5,7 +5,7 @@ use super::Route;
 use super::state::ACTIVE_ROOM_RX;
 use crate::ui::pages::{
     room::RoomPage, room_invite::RoomInvite, room_members::RoomMembers, room_search::RoomSearch,
-    room_settings::RoomSettings,
+    room_settings::RoomSettings, thread::ThreadPage,
 };
 use crate::utils::{use_app_colors, use_watch};
 
@@ -40,6 +40,21 @@ impl Component for ActiveRoomPanel {
                     .key(format!("invite-{room_id}"))
                     .expanded()
                     .child(RoomInvite { room_id })
+                    .into_element();
+            }
+            // In place of its room; back returns to the room's route.
+            Route::ThreadPage {
+                room_id,
+                thread_root,
+            } => {
+                return rect()
+                    .key(format!("thread-{room_id}-{thread_root}"))
+                    .expanded()
+                    .background(c.surface)
+                    .child(ThreadPage {
+                        room_id,
+                        thread_root,
+                    })
                     .into_element();
             }
             Route::RoomSearch { room_id } => {

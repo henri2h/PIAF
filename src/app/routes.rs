@@ -6,7 +6,7 @@ use crate::ui::pages::{
     bookmarks::BookmarksPage,
     home::HomePage,
     login::LoginPage,
-    mailbox::{ArchivedPage, RecontactPage},
+    mailbox::{ArchivedPage, LowPriorityPage, RecontactPage},
     more::MorePage,
     new_chat::{NewChat, NewGroup, NewGroupConfig, PendingDm, PendingGroup},
     reactions::ReactionsPage,
@@ -21,6 +21,7 @@ use crate::ui::pages::{
         Settings, SettingsAppearance, SettingsNotifications, SettingsProfile, SettingsSecurity,
     },
     spaces::{SpacePage, SpacesPage},
+    thread::ThreadPage,
     welcome::WelcomePage,
 };
 
@@ -66,6 +67,9 @@ pub enum Route {
         RoomMembers { room_id: String },
         #[route("/room/:room_id/invite")]
         RoomInvite { room_id: String },
+        /// A thread of the room: its root and replies.
+        #[route("/room/:room_id/thread/:thread_root")]
+        ThreadPage { room_id: String, thread_root: String },
         #[route("/reactions")]
         ReactionsPage,
         #[route("/bookmarks")]
@@ -82,6 +86,8 @@ pub enum Route {
         RecontactPage,
         #[route("/archived")]
         ArchivedPage,
+        #[route("/low-priority")]
+        LowPriorityPage,
         /// Android search mode (desktop searches inline in the home bar).
         #[route("/search")]
         SearchPage,

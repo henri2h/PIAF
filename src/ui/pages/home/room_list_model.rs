@@ -41,6 +41,8 @@ pub enum RoomFilter {
     Favourites,
     Dms,
     Groups,
+    /// Rooms tagged `m.lowpriority` (the More tab's page, not a chip).
+    LowPriority,
 }
 
 impl RoomFilter {
@@ -59,6 +61,7 @@ impl RoomFilter {
             Self::Dms => "DMs",
             Self::Unread => "Unread",
             Self::Favourites => "Favourites",
+            Self::LowPriority => "Low priority",
         }
     }
 
@@ -70,6 +73,7 @@ impl RoomFilter {
             Self::Favourites => "No favourites yet",
             Self::Dms => "No direct messages",
             Self::Groups => "No group chats",
+            Self::LowPriority => "No low priority rooms",
         }
     }
 
@@ -80,6 +84,8 @@ impl RoomFilter {
             Self::Favourites if cfg!(target_os = "android") => "Long-press a room to add it",
             Self::Favourites => "Right-click a room to add it",
             Self::Dms | Self::Groups => "Try another filter",
+            Self::LowPriority if cfg!(target_os = "android") => "Long-press a room to move it here",
+            Self::LowPriority => "Right-click a room to move it here",
         }
     }
 
@@ -90,6 +96,7 @@ impl RoomFilter {
             Self::Dms => room.is_dm,
             Self::Unread => room.is_unread(),
             Self::Favourites => room.is_favourite,
+            Self::LowPriority => room.is_low_priority,
         }
     }
 }

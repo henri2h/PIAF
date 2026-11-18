@@ -62,21 +62,7 @@ async fn fetch_sender_name_direct(key: &str) -> Result<String, ()> {
     let user_id = parts.next().unwrap_or("").to_owned();
     let parsed_user = matrix_sdk::ruma::UserId::parse(&user_id).map_err(|_| ())?;
     let room = crate::utils::matrix::get_room(&room_id).ok_or(())?;
-    let name = room
-        .get_member_no_sync(&parsed_user)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|m| m.display_name().map(|s| s.to_string()))
-        .unwrap_or_else(|| {
-            user_id
-                .trim_start_matches('@')
-                .split(':')
-                .next()
-                .unwrap_or(&user_id)
-                .to_string()
-        });
-    Ok(name)
+    Ok(crate::utils::matrix::member_name(&room, &parsed_user).await)
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +116,25 @@ pub fn media_thumbnail_key(source: &MediaSource, width: u32, height: u32) -> Str
 
 /// Fetch a server-side scaled thumbnail for a Matrix media item.
 /// Uses `MediaFormat::Thumbnail` so the server returns a small image.
+/// A video's first frame (`media::video_frame`), for videos without a thumbnail.
+#[derive(Clone, PartialEq, Hash, Eq)]
+pub struct FetchVideoFrame;
+
+impl QueryCapability for FetchVideoFrame {
+    type Ok = Vec<u8>;
+    type Err = ();
+    type Keys = String; // output of `media_source_key()`
+
+    async fn run(&self, key: &String) -> Result<Vec<u8>, ()> {
+        let source: MediaSource =
+            matrix_sdk::ruma::exports::serde_json::from_str(key).map_err(|_| ())?;
+        crate::utils::on_tokio(async move { crate::utils::media::video_frame(&source).await })
+            .await
+            .flatten()
+            .ok_or(())
+    }
+}
+
 #[derive(Clone, PartialEq, Hash, Eq)]
 pub struct FetchMediaThumbnail;
 

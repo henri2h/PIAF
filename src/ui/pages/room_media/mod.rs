@@ -1,27 +1,52 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::app::navigation::go_back_or_home;
+use crate::app::navigation::{go_back_or_home, use_back_handler};
 use freya::prelude::*;
 
 use crate::ui::components::{
-    Chip, MediaViewer, MediaViewerItem, TopAppBar, empty_state, loading_state,
+    Chip, MediaViewer, MediaViewerItem, Snackbar, TopAppBar, TopAppBarTitle, confirm_dialog,
+    empty_state, loading_state,
 };
 use crate::utils::const_values::AppColors;
 use crate::utils::timeline_media::{MediaEntry, MediaKind};
-use crate::utils::use_app_colors;
+use crate::utils::{use_app_colors, use_remembered_scroll};
 
+mod actions;
+mod date_picker;
 mod entry_list;
+mod fast_scroll;
+mod gallery_ctx;
+mod grid_cols;
+mod grid_layout;
+mod loading_banner;
 mod media_grid;
 mod media_thumb;
+mod selection;
 mod use_room_media;
 
 use entry_list::EntryList;
+use gallery_ctx::{GalleryCtx, use_provide_gallery_ctx};
+use loading_banner::LoadingBanner;
 use media_grid::MediaGrid;
 use use_room_media::{HistoryState, RoomMedia, use_room_media};
 
 /// Start loading older history this close to the end of a list, in pixels.
 const LOAD_AHEAD: f32 = 400.;
+
+/// What to do with the selected images.
+#[derive(Clone, Copy, PartialEq)]
+enum SelectionAction {
+    Save,
+    Share,
+    Delete,
+}
+
+thread_local! {
+    /// Each room's last tab, for when its gallery is opened again.
+    static LAST_TAB: std::cell::RefCell<std::collections::HashMap<String, Tab>> =
+        Default::default();
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -72,11 +97,77 @@ impl Component for RoomMediaPage {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
         let media = use_room_media(&self.room_id);
-        let tab = use_state(|| Tab::Images);
+        let room = self.room_id.clone();
+        let tab = use_state(|| {
+            LAST_TAB
+                .with(|t| t.borrow().get(&room).copied())
+                .unwrap_or(Tab::Images)
+        });
+        let room = self.room_id.clone();
+        use_side_effect(move || {
+            let current = *tab.read();
+            LAST_TAB.with(|t| t.borrow_mut().insert(room.clone(), current));
+        });
         let selected_key: State<Option<String>> = use_state(|| None);
         // Owned here: the viewer replaces the grid, and closing it must land
-        // back where the user was.
-        let grid_scroll = use_scroll_controller(ScrollConfig::default);
+        // back where the user was. Remembered for when the page is opened again.
+        let remembered = use_remembered_scroll(&format!("media/{}/images", self.room_id));
+        let grid_scroll = remembered.scroll;
+        // The grid comes back from the viewer laid out shorter at first.
+        use_side_effect(move || {
+            if selected_key.read().is_some() {
+                remembered.keep_position();
+            }
+        });
+        let ctx = use_provide_gallery_ctx(&self.room_id, media, grid_scroll);
+        let mut confirm_delete = use_state(|| false);
+        let action: State<Option<SelectionAction>> = use_state(|| None);
+        use_back_handler(move || {
+            let mut selection = ctx.selection;
+            let selecting = !selection.peek().is_empty();
+            if selecting {
+                selection.write().clear();
+            }
+            selecting
+        });
+        // Runs here, not in a button or dialog: their tasks end with them.
+        let room_id = self.room_id.clone();
+        use_side_effect(move || {
+            let Some(act) = *action.read() else { return };
+            let mut action = action;
+            action.set(None);
+            let picked = selected_entries(ctx);
+            let (mut message, mut selection) = (ctx.message, ctx.selection);
+            let room_id = room_id.clone();
+            spawn(async move {
+                match act {
+                    SelectionAction::Save => {
+                        let n = actions::save(&picked).await;
+                        message.set(Some(count_text(n, "saved")));
+                    }
+                    SelectionAction::Share => {
+                        if actions::share(&picked).await == 0 {
+                            message.set(Some("Couldn't load the images".to_string()));
+                        }
+                    }
+                    SelectionAction::Delete => {
+                        let ids: Vec<String> = picked
+                            .iter()
+                            .filter(|e| ctx.can_delete(e))
+                            .filter_map(|e| e.event_id.clone())
+                            .collect();
+                        let total = ids.len();
+                        let failed = actions::delete(&room_id, ids).await;
+                        message.set(Some(if failed == 0 {
+                            count_text(total, "deleted")
+                        } else {
+                            format!("Couldn't delete {failed} of {total}")
+                        }));
+                    }
+                }
+                selection.write().clear();
+            });
+        });
 
         if selected_key.read().is_some() {
             return viewer(media, selected_key, self.room_id.clone()).into_element();
@@ -84,6 +175,9 @@ impl Component for RoomMediaPage {
 
         let current = *tab.read();
         let entries = media.entries.read().clone();
+        let selecting = ctx.selecting();
+        let selected_count = ctx.selection.read().len();
+        let all_deletable = selecting && selected_entries(ctx).iter().all(|e| ctx.can_delete(e));
         let body = if *media.loading.read() {
             loading_state(None, c).into_element()
         } else if *media.failed.read() {
@@ -131,30 +225,76 @@ impl Component for RoomMediaPage {
             .content(Content::Flex)
             .background(c.surface)
             // The image viewer handles its own Esc; it isn't mounted with this.
-            .on_global_key_down(|e: Event<KeyboardEventData>| {
+            .on_global_key_down(move |e: Event<KeyboardEventData>| {
+                track_modifiers(ctx, &e);
                 if e.key == Key::Named(NamedKey::Escape) {
-                    go_back_or_home();
+                    let mut selection = ctx.selection;
+                    if selection.peek().is_empty() {
+                        go_back_or_home();
+                    } else {
+                        selection.write().clear();
+                    }
                 }
             })
-            .child(TopAppBar::new("Media"))
-            .child(tab_bar(tab, &entries))
+            .on_global_key_up(move |e: Event<KeyboardEventData>| track_modifiers(ctx, &e))
+            // Keyed: the bar's actions aren't part of its props.
+            .child(
+                rect()
+                    .key(format!(
+                        "bar-{selecting}-{selected_count}-{all_deletable}-{}",
+                        current == Tab::Images
+                    ))
+                    .child(if selecting {
+                        selection_bar(ctx, selected_count, all_deletable, action, confirm_delete)
+                    } else {
+                        let mut bar = TopAppBar::new("Media");
+                        if current == Tab::Images && !entries.is_empty() {
+                            let jump_open = ctx.jump_open;
+                            bar = bar.action(freya_icons::lucide::calendar(), move || {
+                                let mut jump_open = jump_open;
+                                jump_open.set(true)
+                            });
+                        }
+                        bar
+                    }),
+            )
+            .child(tab_bar(tab, &entries, ctx))
             .child(
                 rect()
                     .width(Size::fill())
                     .height(Size::flex(1.))
-                    .child(body),
+                    .child(body)
+                    .child(LoadingBanner {
+                        active: *media.paginating.read() && !*media.loading.read(),
+                    }),
             )
+            .child(Snackbar {
+                message: ctx.message,
+            })
+            .maybe_child(confirm_delete.read().then(|| {
+                let noun = if selected_count == 1 {
+                    "image"
+                } else {
+                    "images"
+                };
+                confirm_dialog(
+                    format!("Delete {selected_count} {noun}?"),
+                    "The messages are removed for everyone in the room.",
+                    "Delete",
+                    move || confirm_delete.set(false),
+                    move || {
+                        confirm_delete.set(false);
+                        let mut action = action;
+                        action.set(Some(SelectionAction::Delete));
+                    },
+                )
+            }))
             .into_element()
     }
 }
 
 fn viewer(media: RoomMedia, selected_key: State<Option<String>>, room_id: String) -> MediaViewer {
-    let items: Vec<MediaViewerItem> = media
-        .entries
-        .read()
-        .iter()
-        .filter_map(|e| MediaViewerItem::from_entry(e))
-        .collect();
+    let items = MediaViewerItem::from_entries(media.entries.read().iter().map(|e| &**e));
     let on_load_more: Option<Rc<dyn Fn()>> = (media.history(MediaKind::Image)
         == HistoryState::More)
         .then(|| Rc::new(move || media.load_more(MediaKind::Image)) as Rc<dyn Fn()>);
@@ -170,7 +310,7 @@ fn viewer(media: RoomMedia, selected_key: State<Option<String>>, room_id: String
     }
 }
 
-fn tab_bar(tab: State<Tab>, entries: &[Arc<MediaEntry>]) -> Element {
+fn tab_bar(tab: State<Tab>, entries: &[Arc<MediaEntry>], ctx: GalleryCtx) -> Element {
     let current = *tab.read();
     rect()
         .horizontal()
@@ -186,11 +326,16 @@ fn tab_bar(tab: State<Tab>, entries: &[Arc<MediaEntry>]) -> Element {
                 t.label().to_string()
             };
             let mut tab = tab;
-            Chip::new(text, t == current, move |_| tab.set(t))
-                .icon(t.icon())
-                .width(Size::flex(1.))
-                .height(34.)
-                .into_element()
+            Chip::new(text, t == current, move |_| {
+                // The selection holds images only.
+                let mut selection = ctx.selection;
+                selection.write().clear();
+                tab.set(t)
+            })
+            .icon(t.icon())
+            .width(Size::flex(1.))
+            .height(34.)
+            .into_element()
         }))
         .into_element()
 }
@@ -247,4 +392,63 @@ fn use_auto_load(
             media.load_more(kind);
         }
     });
+}
+
+fn selected_entries(ctx: GalleryCtx) -> Vec<Arc<MediaEntry>> {
+    let selection = ctx.selection.read();
+    ctx.visible(MediaKind::Image)
+        .into_iter()
+        .filter(|e| selection.contains(&e.key))
+        .collect()
+}
+
+fn count_text(n: usize, done: &str) -> String {
+    format!("{n} {} {done}", if n == 1 { "image" } else { "images" })
+}
+
+/// Ctrl / Shift as last seen on a key event (for clicks, which carry none).
+fn track_modifiers(ctx: GalleryCtx, e: &KeyboardEventData) {
+    let (mut ctrl, mut shift) = (ctx.ctrl, ctx.shift);
+    let (is_ctrl, is_shift) = (e.modifiers.ctrl(), e.modifiers.shift());
+    if *ctrl.peek() != is_ctrl {
+        ctrl.set(is_ctrl);
+    }
+    if *shift.peek() != is_shift {
+        shift.set(is_shift);
+    }
+}
+
+/// The bar while images are selected: their count, and what to do with them.
+#[allow(clippy::arc_with_non_send_sync)] // `TopAppBar` holds its handlers in an `Arc`.
+fn selection_bar(
+    ctx: GalleryCtx,
+    count: usize,
+    can_delete: bool,
+    action: State<Option<SelectionAction>>,
+    confirm_delete: State<bool>,
+) -> TopAppBar {
+    let mut bar = TopAppBar::new("");
+    bar.title = TopAppBarTitle::Text(format!("{count} selected"));
+    bar.on_back = Some(Arc::new(move || {
+        let mut selection = ctx.selection;
+        selection.write().clear();
+    }));
+    let request = move |what| {
+        let mut action = action;
+        action.set(Some(what));
+    };
+    if can_delete {
+        bar = bar.action(freya_icons::lucide::trash_2(), move || {
+            let mut confirm = confirm_delete;
+            confirm.set(true)
+        });
+    }
+    if cfg!(target_os = "android") {
+        bar = bar.action(freya_icons::lucide::share_2(), move || {
+            request(SelectionAction::Share)
+        });
+    }
+    bar.action(freya_icons::lucide::download(), move || {
+        request(SelectionAction::Save)
+    })
 }

@@ -6,14 +6,25 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use freya::prelude::*;
-use matrix_sdk_ui::timeline::{MsgLikeKind, TimelineItem, TimelineItemContent};
+use matrix_sdk_ui::timeline::{
+    MsgLikeKind, TimelineItem, TimelineItemContent, VirtualTimelineItem,
+};
 
-use super::focus::{event_offset, row_key, watch_focus_events};
+mod date_pill;
+mod return_button;
+pub(super) mod scroll_anchor;
+
+use date_pill::DatePill;
+use return_button::ReturnButton;
+use scroll_anchor::row_top_from_end;
+
+pub(super) use super::focus::row_key;
+use super::focus::{is_row_key, watch_focus_events};
 use super::jump_to_latest::{JumpToLatest, distance_to_end};
 use super::message_row::{GroupPosition, MessageRow};
 use super::timeline_header::TimelineHeader;
 use super::timeline_row::TimelineRow;
-use super::use_room_timeline::RoomTimeline;
+use super::use_room_timeline::{PendingFocus, READ_MARKER_KEY, RoomTimeline};
 use crate::app::keys::{Area, KeyCommand, use_key_commands};
 use crate::logging::RenderTimer;
 use crate::utils::matrix::my_user_id;
@@ -22,11 +33,12 @@ use crate::utils::{format_date_key, format_date_label};
 /// Load older messages once scrolled within this distance of the top.
 const LOAD_MORE_THRESHOLD_PX: i32 = 400;
 /// Within this distance of the end, the latest message counts as seen.
-const AT_END_PX: f32 = 32.;
+pub(super) const AT_END_PX: f32 = 32.;
 /// A message scrolled to (search, reply) is highlighted this long.
 const FLASH: Duration = Duration::from_millis(1500);
-/// Space kept above a message scrolled to.
-const FOCUS_MARGIN: f32 = 80.;
+/// Floating things over the timeline: above everything inside the rows
+/// (layers add up with nesting).
+const FLOATING_LAYER: i16 = 1000;
 
 /// Scrollable message list. Anchored to the bottom: backfilled history lands
 /// above without moving what's on screen, and short rooms rest on the composer.
@@ -57,6 +69,10 @@ impl Component for TimelineView {
         let heights: State<HashMap<String, f32>> = use_state(HashMap::new);
         // Row briefly highlighted after scrolling to it.
         let flash: State<Option<String>> = use_state(|| None);
+        // Where the user was before jumping to a message.
+        let mut return_to: State<Option<f32>> = use_state(|| None);
+        // The last row of the previous render: rows after it are new.
+        let last_key = use_hook(|| Rc::new(RefCell::new(None::<String>)));
         let memo = use_hook(|| Rc::new(RefCell::new(ArcMemo::default())));
 
         // A message to show (a tapped reply, a search result in this room):
@@ -65,30 +81,65 @@ impl Component for TimelineView {
             let tl = tl.clone();
             use_hook(|| {
                 watch_focus_events(self.room_id.clone(), move |eid| {
+                    let from = scroll_controller.distance_from_end();
+                    if from >= AT_END_PX {
+                        return_to.set(Some(from));
+                    }
                     let mut pending_focus = st.pending_focus;
-                    pending_focus.set(Some(eid));
-                    scroll_to_pending_focus(&tl, heights, flash, scroll_controller);
+                    pending_focus.set(Some(PendingFocus::event(eid)));
+                    scroll_to_pending_focus(
+                        &tl,
+                        heights,
+                        flash,
+                        scroll_controller,
+                        viewport_height,
+                    );
                 });
             });
         }
 
         // At the latest message, on screen: read receipt (not for a timeline
-        // around a searched event, which isn't the room's end).
+        // around a searched event, which isn't the room's end, nor before the
+        // view reached the read marker it opens at: the receipt would move it).
         {
             let tl = tl.clone();
-            let marked = use_hook(|| Rc::new(Cell::new(0usize)));
+            let marked = use_hook(|| Rc::new(Cell::new((0usize, 0u64))));
             use_side_effect(move || {
-                let len = st.messages.read().len();
+                let (len, stamp) = {
+                    let messages = st.messages.read();
+                    (messages.len(), read_stamp(&messages))
+                };
                 let distance = distance_to_end(
                     scroll_controller,
                     *content_height.read(),
                     *viewport_height.read(),
                 );
                 let visible = crate::APP_FOCUSED.load(Ordering::Relaxed);
-                if tl.live && visible && len > 0 && distance < AT_END_PX && marked.get() != len {
-                    marked.set(len);
+                let focusing = st.pending_focus.read().is_some();
+                if tl.live
+                    && visible
+                    && !focusing
+                    && len > 0
+                    && distance < AT_END_PX
+                    && marked.get() != (len, stamp)
+                {
+                    marked.set((len, stamp));
                     tl.handle.mark_read();
                 }
+            });
+        }
+
+        // A row to show: once the rows from it to the end are measured, i.e.
+        // after the layout that placed them.
+        {
+            let tl = tl.clone();
+            use_side_effect(move || {
+                let _ = (
+                    heights.read(),
+                    viewport_height.read(),
+                    st.pending_focus.read(),
+                );
+                scroll_to_pending_focus(&tl, heights, flash, scroll_controller, viewport_height);
             });
         }
 
@@ -103,17 +154,24 @@ impl Component for TimelineView {
             });
         }
 
-        // A page that adds nothing visible changes neither the content nor the
-        // viewport: the fill continues when the page ends.
-        {
+        // Content shorter than the viewport can't scroll, so fetch until it fills.
+        let auto_fill = {
             let tl = tl.clone();
-            use_side_effect(move || {
-                if *st.paginating.read() {
-                    return;
-                }
+            move || {
                 let (vp, content) = (*viewport_height.peek(), *content_height.peek());
                 if *st.auto_fill.peek() && vp > 0.0 && content > 0.0 && content < vp {
                     tl.request_page();
+                }
+            }
+        };
+
+        // A page that adds nothing visible changes neither the content nor the
+        // viewport: the fill continues when the page ends.
+        {
+            let auto_fill = auto_fill.clone();
+            use_side_effect(move || {
+                if !*st.paginating.read() {
+                    auto_fill();
                 }
             });
         }
@@ -127,20 +185,16 @@ impl Component for TimelineView {
                 .into_element();
         }
 
-        // Content shorter than the viewport can't scroll, so fetch until it fills.
-        let auto_fill = {
-            let tl = tl.clone();
-            move || {
-                let (vp, content) = (*viewport_height.peek(), *content_height.peek());
-                if *st.auto_fill.peek() && vp > 0.0 && content > 0.0 && content < vp {
-                    tl.request_page();
-                }
-            }
-        };
         let auto_fill_on_content = auto_fill.clone();
 
         let flashed = flash.read().clone();
-        let msgs = st.messages.read().clone();
+        let msgs = shown_items(&st.messages.read()).to_vec();
+        // Rows after the previous last one arrived at the end: while scrolled
+        // up they must not push what is on screen up (see `TimelineRow::follow`).
+        let previous_last = last_key.replace(msgs.last().map(|item| row_key(item)));
+        let first_new = previous_last
+            .and_then(|key| msgs.iter().rposition(|item| is_row_key(item, &key)))
+            .map_or(usize::MAX, |idx| idx + 1);
         let is_dm = *st.is_dm.read();
         let my_uid = my_user_id();
         let action_tx = tl.handle.actions();
@@ -154,7 +208,8 @@ impl Component for TimelineView {
             .into_iter()
             .zip(infos)
             .zip(date_labels.into_iter().zip(groups))
-            .map(|((item, info), (date_label, group))| {
+            .enumerate()
+            .map(|(idx, ((item, info), (date_label, group)))| {
                 rect()
                     .key(info.key.clone())
                     .width(Size::fill())
@@ -162,6 +217,7 @@ impl Component for TimelineView {
                         highlighted: flashed.as_ref() == Some(&info.key),
                         row_key: info.key,
                         heights,
+                        follow: (idx >= first_new && tl.live).then_some(scroll_controller),
                         row: MessageRow {
                             room_id: self.room_id.clone(),
                             item,
@@ -175,7 +231,7 @@ impl Component for TimelineView {
                     .into_element()
             });
 
-        let tl_focus = tl.clone();
+        let tl_live = tl.live;
         let content = rect()
             .vertical()
             .width(Size::fill())
@@ -183,12 +239,30 @@ impl Component for TimelineView {
             .child(TimelineHeader {
                 room_id: self.room_id.clone(),
                 state: st,
+                thread: tl.thread_root.is_some(),
             })
             .on_sized(move |e: Event<SizedEventData>| {
-                scroll_to_pending_focus(&tl_focus, heights, flash, scroll_controller);
                 let new_h = e.inner_sizes.height;
                 // Any change, not just growth: a prepend can shrink the first row.
-                if (new_h - *content_height.peek()).abs() > 0.5 {
+                let old_h = *content_height.peek();
+                if (new_h - old_h).abs() > 0.5 {
+                    // At the end before the change: stay there. Freya's bottom
+                    // anchor can keep a stale offset when the content grows then
+                    // shrinks in consecutive frames (a page loaded above), leaving
+                    // the last message under the composer.
+                    let at_end = distance_to_end(scroll_controller, old_h, *viewport_height.peek())
+                        < AT_END_PX;
+                    // Not for a timeline around an event (search, reply), nor before
+                    // the first measure.
+                    if at_end
+                        && tl_live
+                        && old_h > 0.
+                        && !scroll_controller.is_dragging()
+                        && !scroll_controller.is_animating()
+                    {
+                        let mut scroll = scroll_controller;
+                        scroll.scroll_to(ScrollPosition::End, Direction::Vertical);
+                    }
                     content_height.set(new_h);
                 }
                 auto_fill_on_content();
@@ -211,12 +285,26 @@ impl Component for TimelineView {
                     .height(Size::fill())
                     .child(content),
             )
+            .child(DatePill {
+                room_id: self.room_id.clone(),
+                // A thread's position isn't the room's.
+                live: tl.live && tl.thread_root.is_none(),
+                scroll: scroll_controller,
+                viewport_height,
+                messages: st.messages,
+                heights,
+            })
             .child(JumpToLatest {
                 scroll: scroll_controller,
                 content_height,
                 viewport_height,
                 messages: st.messages,
                 my_user_id: my_user_id(),
+            })
+            .child(ReturnButton {
+                scroll: scroll_controller,
+                return_to,
+                viewport_height,
             })
             .into_element()
     }
@@ -264,34 +352,101 @@ fn use_room_keys(
     });
 }
 
-/// Scrolls to the pending focus event once its row is measured, and
-/// highlights it; loads older pages until it is found or the room starts.
+/// Scrolls to the pending focus row once it and the rows under it are
+/// measured, and highlights it when asked; loads older pages until it is
+/// found, the room starts, or the focus's page budget runs out.
 fn scroll_to_pending_focus(
     tl: &RoomTimeline,
     heights: State<HashMap<String, f32>>,
     mut flash: State<Option<String>>,
     mut scroll_controller: ScrollController,
+    viewport_height: State<f32>,
 ) {
     let st = tl.state;
     let mut pending_focus = st.pending_focus;
-    let Some(eid) = pending_focus.peek().clone() else {
+    let Some(focus) = pending_focus.peek().clone() else {
         return;
     };
-    match event_offset(&st.messages.peek(), &heights.peek(), &eid) {
-        Some(y) => {
+    let viewport = *viewport_height.peek();
+    let all = st.messages.peek();
+    let msgs = shown_items(&all);
+    let idx = if focus.key == READ_MARKER_KEY {
+        // Wherever the SDK put it once its event loaded.
+        msgs.iter()
+            .position(|item| matches!(item.as_virtual(), Some(VirtualTimelineItem::ReadMarker)))
+    } else {
+        msgs.iter().position(|item| is_row_key(item, &focus.key))
+    };
+    match idx {
+        Some(idx) => {
+            let Some(top) = row_top_from_end(&measured_heights(msgs, &heights.peek()), idx) else {
+                return;
+            };
+            if viewport <= 0. {
+                return;
+            }
+            let key = row_key(&msgs[idx]);
+            drop(all);
             pending_focus.set(None);
-            scroll_controller.scroll_to_y(-((y - FOCUS_MARGIN).max(0.) as i32));
-            flash.set(Some(eid.clone()));
+            // The view's top `margin` above the row's top.
+            let distance = top + focus.margin - viewport;
+            scroll_controller.scroll_to_distance_from_end(distance, focus.flash);
+            if !focus.flash {
+                return;
+            }
+            flash.set(Some(key.clone()));
             spawn(async move {
                 timer(FLASH).await;
-                if flash.peek().as_ref() == Some(&eid) {
+                if flash.peek().as_ref() == Some(&key) {
                     flash.set(None);
                 }
             });
         }
-        None if *st.at_start.peek() => pending_focus.set(None),
-        None => tl.request_page(),
+        None => {
+            drop(all);
+            if *st.at_start.peek() || focus.pages_left == Some(0) {
+                pending_focus.set(None);
+            } else {
+                tl.request_page();
+            }
+        }
     }
+}
+
+/// Changes when a message arrives, also one the live timeline hides (a
+/// thread reply only updates its root's summary): the replies of all threads.
+fn read_stamp(items: &[Arc<TimelineItem>]) -> u64 {
+    items
+        .iter()
+        .filter_map(|item| {
+            let msg = item.as_event()?.content().as_msglike()?;
+            Some(u64::from(msg.thread_summary.as_ref()?.num_replies))
+        })
+        .sum()
+}
+
+/// The items shown as rows: the SDK keeps the read marker after the last
+/// message once all is read, and nothing being new, it isn't shown.
+fn shown_items(items: &[Arc<TimelineItem>]) -> &[Arc<TimelineItem>] {
+    match items.split_last() {
+        Some((last, rest))
+            if matches!(last.as_virtual(), Some(VirtualTimelineItem::ReadMarker)) =>
+        {
+            rest
+        }
+        _ => items,
+    }
+}
+
+/// Each item's measured row height, in list order.
+fn measured_heights(
+    items: &[Arc<TimelineItem>],
+    heights: &HashMap<String, f32>,
+) -> Vec<Option<f32>> {
+    items
+        .iter()
+        .map(|item| heights.get(&row_key(item)).copied())
+        .collect()
 }
 
 /// Date divider label for each item starting a new day, from each item's day

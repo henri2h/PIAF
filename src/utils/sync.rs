@@ -157,8 +157,10 @@ pub fn start(client: Client) {
         return;
     };
     tokio::spawn(watch_state(service.clone()));
+    tokio::spawn(crate::utils::device_name::rename_legacy(client.clone()));
     tokio::spawn(watch_room_info(client.clone()));
     crate::utils::spaces::start(client.clone());
+    crate::utils::verification::listen();
     // Mutes are push rules: global, not in any room's update.
     client.add_event_handler(
         |_: matrix_sdk::ruma::events::push_rules::PushRulesEvent| async { refresh("push_rules") },

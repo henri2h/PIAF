@@ -8,7 +8,12 @@ use crate::utils::media::{self, format_file_size, format_media_duration};
 use crate::utils::timeline_media::{caption, formatted_html, forward_split, media_name};
 
 use super::PressGuard;
+use super::audio_message::AudioMessage;
 use super::body::text_body;
+use super::link_preview::LinkPreview;
+use super::opening::OpeningIcon;
+use super::video_frame::VideoFrame;
+use crate::utils::url_preview;
 
 const MEDIA_W: f32 = 240.;
 const MEDIA_H: f32 = 180.;
@@ -68,7 +73,23 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
         cap.map(|cap| text_body(room_id, &cap, html, text_color, link_color))
     };
     Some(match msgtype {
-        MessageType::Text(_) => text_body(room_id, body, html, text_color, link_color),
+        MessageType::Text(_) => {
+            let text = text_body(room_id, body, html, text_color, link_color);
+            match url_preview::url_to_preview(room_id, body) {
+                Some(url) => rect()
+                    .vertical()
+                    .spacing(6.)
+                    .child(text)
+                    .child(LinkPreview {
+                        url: url.to_owned(),
+                        is_me,
+                        guard,
+                        colors: c,
+                    })
+                    .into_element(),
+                None => text,
+            }
+        }
         // Bots' messages: same text, a step quieter.
         MessageType::Notice(_) => text_body(
             room_id,
@@ -138,27 +159,53 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
                     .and_then(|i| i.size)
                     .map(|s| format_file_size(s.into())),
                 &f.source,
+                file_mime(
+                    f.info.as_ref().and_then(|i| i.mimetype.as_deref()),
+                    "application/octet-stream",
+                ),
                 is_me,
                 guard,
                 c,
             ),
             cap_view(caption(body, f.filename.as_deref())),
         ),
-        MessageType::Audio(a) => with_caption(
-            file_attachment(
-                freya_icons::lucide::music(),
-                media_name(body, a.filename.as_deref(), "Audio"),
-                a.info
-                    .as_ref()
-                    .and_then(|i| i.duration)
-                    .map(format_media_duration),
-                &a.source,
-                is_me,
-                guard,
-                c,
-            ),
-            cap_view(caption(body, a.filename.as_deref())),
-        ),
+        MessageType::Audio(a) => {
+            let details = a.audio.as_ref();
+            let waveform = details
+                .map(|d| {
+                    d.waveform
+                        .iter()
+                        .map(|v| u64::from(v.get()).min(1024) as u16)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|w| !w.is_empty());
+            let duration_ms = a
+                .info
+                .as_ref()
+                .and_then(|i| i.duration)
+                .or(details.map(|d| d.duration))
+                .map(|d| d.as_millis() as u64);
+            with_caption(
+                AudioMessage {
+                    item_key: key,
+                    source: a.source.clone(),
+                    name: a
+                        .voice
+                        .is_none()
+                        .then(|| media_name(body, a.filename.as_deref(), "Audio")),
+                    mime: file_mime(
+                        a.info.as_ref().and_then(|i| i.mimetype.as_deref()),
+                        "audio/mpeg",
+                    ),
+                    duration_ms,
+                    waveform,
+                    is_me,
+                    guard,
+                }
+                .into_element(),
+                cap_view(caption(body, a.filename.as_deref())),
+            )
+        }
         MessageType::Video(v) => {
             let duration = v
                 .info
@@ -166,80 +213,135 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
                 .and_then(|i| i.duration)
                 .map(format_media_duration);
             let thumbnail = v.info.as_ref().and_then(|i| i.thumbnail_source.clone());
-            let video = match thumbnail {
-                // The thumbnail, a play mark and the duration over it.
-                Some(thumbnail) => {
-                    let source = v.source.clone();
-                    media_frame(
-                        MEDIA_W,
-                        MEDIA_H,
-                        MediaThumbnail {
-                            item_key: key,
-                            blurhash: None,
-                            thumbnail_source: Some(ViewerSource::Remote(thumbnail)),
-                            fallback_source: None,
-                            thumb_size: Some((400, 300)),
-                        },
-                    )
-                    .maybe_child(
-                        uploading.map(|progress| upload_overlay(MEDIA_W, MEDIA_H, progress)),
-                    )
-                    .on_press(move |_| {
-                        if guard.allows() {
-                            media::download(&source);
-                        }
-                    })
-                    .child(
-                        rect()
-                            .position(Position::new_absolute().top(0.).left(0.))
-                            .layer(1)
-                            .width(Size::percent(100.))
-                            .height(Size::percent(100.))
-                            .center()
-                            .child(
-                                rect()
-                                    .center()
-                                    .width(Size::px(48.))
-                                    .height(Size::px(48.))
-                                    .corner_radius(24.)
-                                    .background((0u8, 0u8, 0u8, 120u8))
-                                    .child(
-                                        SvgViewer::new(freya_icons::lucide::play())
-                                            .color((255u8, 255u8, 255u8))
-                                            .width(Size::px(24.))
-                                            .height(Size::px(24.)),
-                                    ),
-                            ),
-                    )
-                    .maybe_child(duration.map(|d| {
-                        rect()
-                            .position(Position::new_absolute().bottom(6.).left(6.))
-                            .layer(1)
-                            .padding(Gaps::new(2., 8., 2., 8.))
-                            .corner_radius(10.)
-                            .background((0u8, 0u8, 0u8, 140u8))
-                            .child(label().text(d).font_size(11.).color((255u8, 255u8, 255u8)))
-                    }))
-                    .into_element()
+            // The event's size: a portrait video gets a portrait frame.
+            let (w, h) = media_size(
+                v.info.as_ref().and_then(|i| i.width).map(u64::from),
+                v.info.as_ref().and_then(|i| i.height).map(u64::from),
+            );
+            // Without a thumbnail (bridges send none): a frame read from the
+            // stream, where it can be (Android, unencrypted).
+            let picture: Option<Element> = match thumbnail {
+                Some(thumbnail) => Some(
+                    MediaThumbnail {
+                        item_key: key.clone(),
+                        blurhash: None,
+                        thumbnail_source: Some(ViewerSource::Remote(thumbnail)),
+                        fallback_source: None,
+                        thumb_size: Some((400, 300)),
+                    }
+                    .into_element(),
+                ),
+                None if video_has_picture(v) => Some(
+                    VideoFrame {
+                        item_key: key.clone(),
+                        source: v.source.clone(),
+                    }
+                    .into_element(),
+                ),
+                None => None,
+            };
+            let mime = file_mime(
+                v.info.as_ref().and_then(|i| i.mimetype.as_deref()),
+                "video/mp4",
+            );
+            let name = media_name(body, v.filename.as_deref(), "Video");
+            let video = match picture {
+                // The picture, a play mark and the duration over it.
+                Some(picture) => {
+                    let play_key = media::media_source_key(&v.source);
+                    let (source, name, mime) = (v.source.clone(), name.clone(), mime.clone());
+                    media_frame(w, h, picture)
+                        .maybe_child(uploading.map(|progress| upload_overlay(w, h, progress)))
+                        .on_press(move |_| {
+                            if guard.allows() {
+                                media::play_video(&source, name.clone(), mime.clone());
+                            }
+                        })
+                        .child(
+                            rect()
+                                .position(Position::new_absolute().top(0.).left(0.))
+                                .layer(1)
+                                .width(Size::percent(100.))
+                                .height(Size::percent(100.))
+                                .center()
+                                .child(
+                                    rect()
+                                        .center()
+                                        .width(Size::px(48.))
+                                        .height(Size::px(48.))
+                                        .corner_radius(24.)
+                                        .background((0u8, 0u8, 0u8, 120u8))
+                                        .child(OpeningIcon {
+                                            key: play_key,
+                                            icon: freya_icons::lucide::play(),
+                                            color: (255u8, 255u8, 255u8).into(),
+                                            size: 24.,
+                                        }),
+                                ),
+                        )
+                        .maybe_child(duration.map(|d| {
+                            rect()
+                                .position(Position::new_absolute().bottom(6.).left(6.))
+                                .layer(1)
+                                .padding(Gaps::new(2., 8., 2., 8.))
+                                .corner_radius(10.)
+                                .background((0u8, 0u8, 0u8, 140u8))
+                                .child(label().text(d).font_size(11.).color((255u8, 255u8, 255u8)))
+                        }))
+                        .into_element()
                 }
                 None => file_attachment(
                     freya_icons::lucide::play(),
-                    media_name(body, v.filename.as_deref(), "Video"),
+                    name,
                     duration,
                     &v.source,
+                    mime,
                     is_me,
                     guard,
                     c,
                 ),
             };
-            with_caption(video, cap_view(caption(body, v.filename.as_deref())))
+            // Like an image, a picture fills the bubble; its caption keeps the padding.
+            let cap = cap_view(caption(body, v.filename.as_deref()));
+            if video_has_picture(v) {
+                with_caption(
+                    video,
+                    cap.map(|cap| {
+                        rect()
+                            .padding(Gaps::new(0., 12., 0., 12.))
+                            .child(cap)
+                            .into_element()
+                    }),
+                )
+            } else {
+                with_caption(video, cap)
+            }
         }
         _ => return None,
     })
 }
 
+/// Whether a video shows a picture (its thumbnail, else a frame read from
+/// the stream on Android when unencrypted) rather than a file row.
+pub(super) fn video_has_picture(
+    v: &matrix_sdk::ruma::events::room::message::VideoMessageEventContent,
+) -> bool {
+    v.info
+        .as_ref()
+        .is_some_and(|i| i.thumbnail_source.is_some())
+        || (cfg!(target_os = "android") && matches!(v.source, MediaSource::Plain(_)))
+}
+
+/// A file's MIME type for the app opening it: the event's, else `fallback`.
+fn file_mime(mimetype: Option<&str>, fallback: &str) -> String {
+    mimetype
+        .filter(|m| m.contains('/'))
+        .unwrap_or(fallback)
+        .to_string()
+}
+
 /// Clipped box an image or video thumbnail fills; the bubble rounds it.
-fn media_frame(width: f32, height: f32, thumbnail: MediaThumbnail) -> Rect {
+fn media_frame(width: f32, height: f32, thumbnail: impl IntoElement) -> Rect {
     rect()
         .width(Size::px(width))
         .height(Size::px(height))
@@ -287,11 +389,14 @@ fn file_attachment(
     name: String,
     detail: Option<String>,
     source: &MediaSource,
+    mime: String,
     is_me: bool,
     guard: PressGuard,
     c: AppColors,
 ) -> Element {
+    let open_key = media::media_source_key(source);
     let source = source.clone();
+    let open_name = name.clone();
     let (text, muted, icon_bg, icon_fg) = if is_me {
         (c.bubble_me_text, c.timestamp_me, c.on_primary, c.primary)
     } else {
@@ -310,7 +415,11 @@ fn file_attachment(
         .spacing(10.)
         .on_press(move |_| {
             if guard.allows() {
-                media::download(&source);
+                if mime.starts_with("video/") {
+                    media::play_video(&source, open_name.clone(), mime.clone());
+                } else {
+                    media::open(&source, open_name.clone(), mime.clone());
+                }
             }
         })
         .child(
@@ -320,12 +429,12 @@ fn file_attachment(
                 .height(Size::px(36.))
                 .corner_radius(18.)
                 .background(icon_bg)
-                .child(
-                    SvgViewer::new(icon)
-                        .color(icon_fg)
-                        .width(Size::px(18.))
-                        .height(Size::px(18.)),
-                ),
+                .child(OpeningIcon {
+                    key: open_key,
+                    icon,
+                    color: icon_fg.into(),
+                    size: 18.,
+                }),
         )
         .child(
             rect()

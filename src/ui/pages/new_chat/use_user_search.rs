@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 
+use crate::utils::debounced_search::{Ticket, use_debounced_search};
 use crate::utils::matrix::CLIENT;
 use crate::utils::on_tokio;
 use crate::utils::users::{self, UserInfo};
@@ -54,7 +55,6 @@ pub(crate) fn use_user_search(query: State<String>) -> UserSearch {
         searching: use_state(|| false),
         suggestions: use_state(Vec::new),
     };
-    let mut generation = use_state(|| 0u64);
 
     use_hook(move || {
         let mut suggestions = search.suggestions;
@@ -66,37 +66,35 @@ pub(crate) fn use_user_search(query: State<String>) -> UserSearch {
     });
 
     let text = query.read().clone();
-    use_side_effect_with_deps(&text, move |text: &String| {
-        let UserSearch {
-            mut results,
-            mut searching,
-            ..
-        } = search;
-        let current = *generation.peek() + 1;
-        generation.set(current);
-        results.set(vec![]);
-        if text.trim().is_empty() {
-            searching.set(false);
-            return;
-        }
-        let text = text.clone();
-        spawn(async move {
-            timer(DEBOUNCE).await;
-            if *generation.peek() != current {
-                return;
+    let UserSearch {
+        mut results,
+        mut searching,
+        ..
+    } = search;
+    use_debounced_search(
+        &text,
+        DEBOUNCE,
+        move |text: &String| {
+            results.set(vec![]);
+            if text.trim().is_empty() {
+                searching.set(false);
+                return false;
             }
+            true
+        },
+        move |text: String, ticket: Ticket| async move {
             searching.set(true);
             let Some(client) = CLIENT.get().cloned() else {
                 searching.set(false);
                 return;
             };
             let found = on_tokio(async move { users::search(&client, &text, LIMIT).await }).await;
-            if *generation.peek() == current {
+            if ticket.is_current() {
                 results.set(found.unwrap_or_default());
                 searching.set(false);
             }
-        });
-    });
+        },
+    );
 
     search
 }

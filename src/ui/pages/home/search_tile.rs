@@ -6,14 +6,12 @@ use crate::utils::users::UserInfo;
 
 use crate::ui::components::HoverableExt;
 
-use crate::utils::avatars::AvatarSource;
 use freya_material_design::prelude::Ripple;
-use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, UInt};
 
-use crate::ui::components::Avatar;
-use crate::utils::{format_timestamp, use_app_colors};
+use crate::ui::components::room_avatar_of;
+use crate::utils::use_app_colors;
 
-use super::search::find_match;
+use super::search::highlight_match;
 use crate::app::navigation::{navigate_to_room, navigate_to_room_at_event};
 use crate::utils::room_preview::{last_message, preview_text};
 
@@ -34,25 +32,19 @@ impl Component for RoomSearchTile {
         let c = use_app_colors();
         let room_id = self.room_id.clone();
         let display_name = &self.display_name;
-        let name = match find_match(display_name, &self.query) {
-            Some((start, end)) => paragraph()
-                .span(Span::new(display_name[..start].to_string()))
-                .span(Span::new(display_name[start..end].to_string()).font_weight(FontWeight::BOLD))
-                .span(Span::new(display_name[end..].to_string())),
-            None => paragraph().span(display_name.clone()),
-        }
-        .width(Size::fill())
-        .max_lines(1)
-        .text_overflow(TextOverflow::Ellipsis)
-        .font_size(15.)
-        .color(c.on_surface);
+        let name = highlight_match(display_name, &self.query)
+            .width(Size::fill())
+            .max_lines(1)
+            .text_overflow(TextOverflow::Ellipsis)
+            .font_size(15.)
+            .color(c.on_surface);
 
-        let mut item = ListItem::with_headline(name).leading(Avatar {
-            size: 44.,
-            source: Some(AvatarSource::Room(room_id.clone())),
-            name: display_name.clone(),
-            color: id_color(&room_id),
-        });
+        let mut item = ListItem::with_headline(name).leading(room_avatar_of(
+            &room_id,
+            display_name,
+            44.,
+            c.surface,
+        ));
         if let Some(subtitle) = room_subtitle(&room_id) {
             item = item.supporting(subtitle);
         }
@@ -126,11 +118,8 @@ impl Component for MessageSearchTile {
         let body = self.body.clone();
         let sender_display_name = self.sender_display_name.clone();
         let is_dm = self.is_dm;
-        let ts = MilliSecondsSinceUnixEpoch(
-            UInt::try_from(self.event_ts_ms).unwrap_or(UInt::from(0u32)),
-        );
-        let date_str = format_timestamp(ts);
-        let color = id_color(&room_id);
+        let date_str = crate::utils::format_ms(self.event_ts_ms);
+        let _color = id_color(&room_id);
         let bg = c.surface;
         let rid = room_id.clone();
         let eid = event_id.clone();
@@ -149,12 +138,7 @@ impl Component for MessageSearchTile {
                         .padding(Gaps::new(10., 16., 10., 16.))
                         .spacing(12.)
                         .cross_align(Alignment::Center)
-                        .child(Avatar {
-                            size: 38.,
-                            source: Some(AvatarSource::Room(room_id.clone())),
-                            name: room_name.clone(),
-                            color,
-                        })
+                        .child(room_avatar_of(&room_id, &room_name, 38., c.surface))
                         .child(
                             rect()
                                 .vertical()

@@ -6,7 +6,9 @@ use crate::ui::components::{Avatar, ListItem, TopAppBar, TopAppBarTitle, empty_s
 use crate::ui::pages::home::room_list_model::unread_conversations;
 use crate::utils::avatars::AvatarSource;
 use crate::utils::const_values::AppColors;
-use crate::utils::{id_color, room_list, spaces, use_app_colors, use_watch, use_watch_tick};
+use crate::utils::{
+    id_color, room_list, spaces, use_app_colors, use_remembered_scroll, use_watch, use_watch_tick,
+};
 
 mod space_page;
 pub use space_page::SpacePage;
@@ -18,6 +20,7 @@ pub struct SpacesPage;
 impl Component for SpacesPage {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
+        let scroll = use_remembered_scroll("spaces").scroll;
         let spaces = use_watch(spaces::receiver());
         let snapshot = use_watch(room_list::receiver());
         let _mailbox = use_watch_tick(crate::ROOM_MAILBOX_RX.get().expect("not initialized"));
@@ -37,7 +40,7 @@ impl Component for SpacesPage {
                 .get()
                 .expect("not initialized")
                 .borrow();
-            ScrollView::new()
+            ScrollView::new_controlled(scroll)
                 .width(Size::fill())
                 .height(Size::flex(1.))
                 .children(spaces.iter().map(|space| {
@@ -101,11 +104,7 @@ fn unread_badge(count: usize, c: AppColors) -> Rect {
         .background(c.primary)
         .child(
             label()
-                .text(if count > 99 {
-                    "99+".to_string()
-                } else {
-                    count.to_string()
-                })
+                .text(crate::utils::count_label(count as u64))
                 .font_size(12.)
                 .font_weight(FontWeight::MEDIUM)
                 .color(c.on_primary),

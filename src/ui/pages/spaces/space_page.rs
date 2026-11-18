@@ -89,6 +89,11 @@ impl Component for SpacePage {
                         filter: RoomFilter::All,
                         filter_bar: None,
                         scope: Some(space.scope(current.as_deref())),
+                        position_key: format!(
+                            "space/{}/{}",
+                            self.space_id,
+                            current.as_deref().unwrap_or("")
+                        ),
                     }),
             )
             .into_element()

@@ -19,7 +19,7 @@ impl Component for NewGroupConfig {
             .unwrap_or_else(|_| (String::new(), true));
 
         let name: State<String> = use_state(|| saved_name);
-        let mut encrypted: State<bool> = use_state(|| saved_enc);
+        let encrypted: State<bool> = use_state(|| saved_enc);
         let mut error: State<Option<String>> = use_state(|| None);
 
         let is_encrypted = *encrypted.read();
@@ -125,10 +125,7 @@ impl Component for NewGroupConfig {
                                     .color(c.on_surface_muted),
                             ),
                     )
-                    .child(Switch::new().toggled(is_encrypted).on_toggle(move |_| {
-                        let new_value = !*encrypted.read();
-                        *encrypted.write() = new_value;
-                    })),
+                    .child(Switch::new(encrypted)),
             )
             // Error
             .maybe_child(err_msg.map(|msg| {

@@ -117,13 +117,7 @@ async fn collect_reaction(
         .map(|n| n.to_string())
         .unwrap_or_default();
 
-    let sender_display = room
-        .get_member_no_sync(&ev.sender)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|m| m.display_name().map(|s| s.to_string()))
-        .unwrap_or_else(|| ev.sender.localpart().to_string());
+    let sender_display = crate::utils::matrix::member_name(&room, &ev.sender).await;
 
     let reaction = crate::utils::ReceivedReaction {
         room_id: room.room_id().to_string(),

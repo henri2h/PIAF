@@ -4,3 +4,4 @@ rust-analyzer.toml
 
 # Local logs (may hold private data)
 *.log
+/.cargo

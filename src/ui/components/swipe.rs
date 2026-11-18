@@ -6,9 +6,12 @@ use freya::prelude::*;
 use crate::utils::haptics::{self, Haptic};
 
 /// Travel before a touch picks its direction. The scroll view decides with
-/// the same rule (`claim_drag`: 8px, vertical when `|dy| >= |dx|`), so a drag
-/// is always either the list's or the row's, never neither.
+/// the same rule (`claim_drag`: 8px, the list's unless `|dx| > 2|dy|`), so a
+/// drag is always either the list's or the row's, never neither.
 const SWIPE_SLOP: f64 = 8.0;
+/// A swipe leans this many times more sideways than along the list (within
+/// ~27° of horizontal): a thumb scrolling at an angle must not swipe a row.
+const SWIPE_RATIO: f64 = 2.0;
 const SNAP_BACK_MS: u64 = 420;
 
 /// Underdamped spring from 0 to 1: a slight overshoot past rest, then settles.
@@ -118,7 +121,7 @@ impl Swipe {
 
         if !*swiping.peek() {
             let allowed = (dx > 0. && bounds.max_right > 0.) || (dx < 0. && bounds.max_left > 0.);
-            if allowed && dx.abs().max(dy.abs()) > SWIPE_SLOP && dx.abs() > dy.abs() {
+            if allowed && dx.abs().max(dy.abs()) > SWIPE_SLOP && dx.abs() > dy.abs() * SWIPE_RATIO {
                 swiping.set(true);
                 // Follows the finger from here, without jumping by the slop.
                 let mut start = self.start;
@@ -235,23 +238,27 @@ mod tests {
             })
     }
 
-    /// A drag leaning horizontal past the scroll view's slop is the row's,
-    /// even at a steep angle, and the row starts from where it was.
+    /// A drag leaning clearly horizontal past the scroll view's slop is the
+    /// row's, and the row starts from where it was.
     #[test]
     fn diagonal_drag_swipes_without_jumping() {
         let mut test = launch_test(app);
         test.sync_and_update();
         test.press_touch((100., 30.));
+        // Past the slop, but at 35°: a thumb starting a scroll.
         test.move_touch((110., 37.));
         test.sync_and_update();
         assert_eq!(OFFSET.with(Cell::get), 0.);
         test.move_touch((140., 45.));
         test.sync_and_update();
+        assert_eq!(OFFSET.with(Cell::get), 0.);
+        test.move_touch((170., 48.));
+        test.sync_and_update();
         assert_eq!(OFFSET.with(Cell::get), 30.);
         test.move_touch((230., 50.));
         test.release_touch((230., 50.));
         test.sync_and_update();
-        assert_eq!(COMMITTED.with(Cell::get), Some(120.));
+        assert_eq!(COMMITTED.with(Cell::get), Some(90.));
     }
 
     /// A swipe drifting off the row keeps following the finger, both ways.

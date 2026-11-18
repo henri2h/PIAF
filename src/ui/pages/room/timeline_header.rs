@@ -11,19 +11,24 @@ use crate::utils::use_app_colors;
 pub(super) struct TimelineHeader {
     pub room_id: String,
     pub state: TimelineState,
+    /// A thread starts with its root message, not the room's banner.
+    pub thread: bool,
 }
 
 impl Component for TimelineHeader {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
         let st = self.state;
-        if *st.at_start.read() {
+        if *st.at_start.read() && !self.thread {
             return RoomStartBanner {
                 room_id: self.room_id.clone(),
                 room_name: st.room_name.read().clone(),
                 c,
             }
             .into_element();
+        }
+        if *st.at_start.peek() {
+            return rect().into_element();
         }
         rect()
             .center()

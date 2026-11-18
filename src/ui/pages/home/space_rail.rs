@@ -5,7 +5,7 @@ use crate::ui::components::{Avatar, HoverableExt};
 use crate::utils::avatars::AvatarSource;
 use crate::utils::const_values::AppColors;
 use crate::utils::spaces::{self, Selection};
-use crate::utils::{id_color, room_list, use_app_colors, use_watch};
+use crate::utils::{id_color, room_list, use_app_colors, use_watch, use_watch_tick};
 
 pub const SPACE_RAIL_WIDTH: f32 = 64.;
 const ITEM_SIZE: f32 = 44.;
@@ -21,6 +21,8 @@ impl Component for SpaceRail {
         let spaces = use_watch(spaces::receiver());
         let selection = use_watch(spaces::selection());
         let snapshot = use_watch(room_list::receiver());
+        // Archive / recontact changes move the unread dots.
+        let _mailbox = use_watch_tick(crate::ROOM_MAILBOX_RX.get().expect("not initialized"));
 
         let spaces = spaces.read().clone();
         let current = spaces::selected(&spaces, &selection.read()).map(|s| s.room_id.clone());

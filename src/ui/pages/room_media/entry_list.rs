@@ -2,12 +2,13 @@ use freya::prelude::*;
 
 use crate::ui::components::IconButton;
 
+use super::gallery_ctx::use_gallery_ctx;
 use super::use_room_media::RoomMedia;
 use super::{list_footer, use_auto_load};
 use crate::ui::components::HoverableExt;
 use crate::utils::const_values::AppColors;
 use crate::utils::timeline_media::{FileKind, MediaContent, MediaEntry, MediaKind, SharedEntries};
-use crate::utils::{format_date_label, use_app_colors};
+use crate::utils::{format_date_label, use_app_colors, use_remembered_scroll};
 
 const ROW_H: f32 = 60.;
 
@@ -24,18 +25,12 @@ impl Component for EntryList {
         let c = use_app_colors();
         let media = self.media;
         let kind = self.kind;
-        let scroll = use_scroll_controller(ScrollConfig::default);
+        let scroll = use_remembered_scroll(&format!("media/{}/{kind:?}", self.room_id)).scroll;
         let mut viewport = use_state(|| Size2D::new(0., 0.));
 
-        let entries: Memo<SharedEntries> = use_memo(move || {
-            media
-                .entries
-                .read()
-                .iter()
-                .filter(|e| e.kind() == kind)
-                .cloned()
-                .collect()
-        });
+        let ctx = use_gallery_ctx();
+        let entries: Memo<SharedEntries> =
+            use_memo(move || ctx.visible(kind).into_iter().collect());
         use_auto_load(media, kind, scroll, viewport, move || {
             entries.read().len() as f32 * ROW_H
         });

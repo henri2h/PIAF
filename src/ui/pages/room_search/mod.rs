@@ -1,10 +1,9 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use freya::prelude::*;
 
 use crate::ui::components::{SearchField, empty_state, loading_state, search_app_bar};
+use crate::utils::debounced_search::{Ticket, use_debounced_search};
 use crate::utils::room_search::{self, Hit};
 use crate::utils::{on_tokio, use_app_colors};
 
@@ -30,49 +29,56 @@ impl Component for RoomSearch {
         // The query the results are for (`None`: nothing searched yet).
         let searched: State<Option<String>> = use_state(|| None);
         let dismiss = use_state(|| false);
-        // Bumped per query: a slower, older search never overwrites a newer one.
-        let version: Arc<AtomicU64> = use_hook(|| Arc::new(AtomicU64::new(0)));
-
         let room_id = self.room_id.clone();
-        let run = {
-            let version = version.clone();
-            move |text: String, delay: bool| {
+        // One search for `text`: the shared hook debounces typing, a submit runs at once.
+        let search = {
+            let room_id = room_id.clone();
+            move |text: String, ticket: Ticket| {
+                let room_id = room_id.clone();
                 let (mut results, mut searched, mut loading) = (results, searched, loading);
-                let ver = version.fetch_add(1, Ordering::Relaxed) + 1;
-                let text = text.trim().to_string();
-                if text.is_empty() {
-                    results.set(vec![]);
-                    searched.set(None);
-                    loading.set(false);
-                    return;
-                }
-                loading.set(true);
-                let (room_id, version) = (room_id.clone(), version.clone());
-                spawn(async move {
-                    if delay {
-                        timer(DEBOUNCE).await;
-                    }
-                    if version.load(Ordering::Relaxed) != ver {
-                        return;
-                    }
+                async move {
                     let q = text.clone();
                     let hits = on_tokio(async move { room_search::search(&room_id, &q).await })
                         .await
                         .unwrap_or_default();
-                    if version.load(Ordering::Relaxed) == ver {
+                    if ticket.is_current() {
                         results.set(hits);
                         searched.set(Some(text));
                         loading.set(false);
                     }
-                });
+                }
             }
         };
-        {
-            let run = run.clone();
-            use_side_effect_with_deps(&query.read().clone(), move |text: &String| {
-                run(text.clone(), true)
-            });
-        }
+        let start = move |text: &str| -> Option<String> {
+            let (mut results, mut searched, mut loading) = (results, searched, loading);
+            let text = text.trim().to_string();
+            if text.is_empty() {
+                results.set(vec![]);
+                searched.set(None);
+                loading.set(false);
+                return None;
+            }
+            loading.set(true);
+            Some(text)
+        };
+        let version = use_debounced_search(
+            &query.read().clone(),
+            DEBOUNCE,
+            move |text: &String| start(text).is_some(),
+            {
+                let search = search.clone();
+                move |text: String, ticket: Ticket| search(text.trim().to_string(), ticket)
+            },
+        );
+        let run_now = {
+            let version = version.clone();
+            move |text: String| {
+                let ticket = version.next();
+                if let Some(text) = start(&text) {
+                    spawn(search(text, ticket));
+                }
+            }
+        };
 
         let hits = results.read().clone();
         let searched_for = searched.read().clone();
@@ -122,7 +128,7 @@ impl Component for RoomSearch {
                 SearchField {
                     value: query,
                     placeholder: "Search messages",
-                    on_submit: EventHandler::new(move |text: String| run(text, false)),
+                    on_submit: EventHandler::new(move |text: String| run_now(text)),
                     dismiss,
                     auto_focus: true,
                     font_size: 18.,

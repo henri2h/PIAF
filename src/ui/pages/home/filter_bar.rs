@@ -1,7 +1,7 @@
 use freya::prelude::*;
 
 use super::room_list_model::{Mailbox, RoomFilter};
-use crate::ui::components::{Chip, use_color_transition};
+use crate::ui::components::{Chip, slot, use_color_transition};
 use crate::utils::spaces::{self, Selection, Space};
 use crate::utils::use_app_colors;
 
@@ -122,12 +122,12 @@ impl Component for RoomFilterBar {
             .vertical()
             .width(Size::fill())
             .background(background)
-            .maybe_child(
+            .child(slot(
                 self.space
                     .as_ref()
                     .filter(|space| !space.subspaces.is_empty())
-                    .map(|space| subspace_chips(space, self.sub.as_deref())),
-            )
+                    .map(|space| subspace_chips(space, self.sub.as_deref()).into_element()),
+            ))
             .child(filters)
     }
 }

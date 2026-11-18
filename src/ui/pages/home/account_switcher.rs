@@ -5,7 +5,7 @@ use freya::prelude::*;
 use freya_icons::lucide;
 
 use crate::Route;
-use crate::ui::components::{IconButton, ListItem, PersonRow, confirm_dialog};
+use crate::ui::components::{IconButton, ListItem, PersonRow, adaptive_sheet, confirm_dialog};
 use crate::utils::accounts::{self, Account};
 use crate::utils::avatars::AvatarSource;
 use crate::utils::const_values::AppColors;
@@ -128,18 +128,12 @@ impl Component for AccountSwitcher {
             )
             .children(actions);
 
-        #[cfg(target_os = "android")]
-        let menu = crate::ui::components::bottom_sheet(c, move || open.set(false))
-            .title("Accounts")
-            .child(content)
-            .into_element();
-        #[cfg(not(target_os = "android"))]
-        let menu = Popup::new()
-            .on_close_request(move |_| open.set(false))
-            .child(PopupTitle::new("Accounts".to_string()))
-            .child(content)
-            .into_element();
-        menu
+        adaptive_sheet(
+            c,
+            Some("Accounts"),
+            move || open.set(false),
+            [content.into()],
+        )
     }
 }
 

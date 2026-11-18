@@ -51,10 +51,10 @@ impl Component for BookmarksPage {
                         .width(Size::fill())
                         .height(Size::flex(1.0));
                     for entry in list.entries.clone() {
-                        scroll = scroll.child(BookmarkItem {
+                        scroll = scroll.child(rect().key(&entry.event_id).child(BookmarkItem {
                             list_id: list.id.clone(),
                             entry,
-                        });
+                        }));
                     }
                     scroll.into_element()
                 }
@@ -210,12 +210,19 @@ impl Component for ManageListsOverlay {
                     .children(
                         self.lists
                             .iter()
-                            .map(|list| ManageListRow { list: list.clone() }.into_element()),
+                            // Keyed: each row holds its name draft.
+                            .map(|list| {
+                                rect()
+                                    .key(&list.id)
+                                    .child(ManageListRow { list: list.clone() })
+                                    .into_element()
+                            }),
                     )
                     .child(
                         rect()
                             .horizontal()
                             .width(Size::fill())
+                            .content(Content::Flex)
                             .padding(Gaps::new(8., 4., 8., 4.))
                             .spacing(8.)
                             .cross_align(Alignment::Center)

@@ -65,7 +65,8 @@ impl MessageGesture {
     }
 
     /// Wraps `row` (avatar + bubble). `on_reply` is `None` for messages that
-    /// can't be replied to yet (unsent local echoes).
+    /// can't be replied to yet (unsent local echoes). With `on_select`
+    /// (selection mode) a tap or long press selects, and nothing swipes.
     pub fn attach(
         self,
         outer: Rect,
@@ -73,6 +74,7 @@ impl MessageGesture {
         c: AppColors,
         on_long_press: impl Fn() + Clone + 'static,
         on_reply: Option<impl Fn() + Clone + 'static>,
+        on_select: Option<impl Fn() + Clone + 'static>,
     ) -> Rect {
         let MessageGesture {
             mut press_gen,
@@ -81,7 +83,7 @@ impl MessageGesture {
             swipe,
             scroll,
         } = self;
-        let bounds = if on_reply.is_some() {
+        let bounds = if on_reply.is_some() && on_select.is_none() {
             REPLY_SWIPE
         } else {
             NO_SWIPE
@@ -125,6 +127,7 @@ impl MessageGesture {
             }
         };
         let (finish_on_end, finish_on_up) = (finish.clone(), finish.clone());
+        let (on_select_press, on_select_tap) = (on_select.clone(), on_select);
 
         outer
             .on_touch_start(move |e: Event<TouchEventData>| {
@@ -134,14 +137,22 @@ impl MessageGesture {
                 let next_gen = *press_gen.peek() + 1;
                 press_gen.set(next_gen);
                 let on_long_press = on_long_press.clone();
+                let on_select = on_select_press.clone();
                 // Changes once the timeline takes over this touch or sees it end.
                 let touch = scroll.touch_generation();
                 spawn(async move {
                     timer(LONG_PRESS_DELAY).await;
                     if *press_gen.peek() == next_gen && scroll.touch_generation() == touch {
                         long_pressed.set(true);
+                        // The menu has the rest of this touch: no scroll nor swipe.
+                        swipe.cancel();
+                        let mut scroll = scroll;
+                        scroll.release_touch();
                         haptics::play(Haptic::HeavyClick);
-                        on_long_press();
+                        match &on_select {
+                            Some(select) => select(),
+                            None => on_long_press(),
+                        }
                     }
                 });
             })
@@ -160,6 +171,11 @@ impl MessageGesture {
                 // (open an image, …).
                 if swipe.is_swiping() || *long_pressed.peek() {
                     e.prevent_default();
+                } else if let Some(select) = &on_select_tap {
+                    // Selection mode: the tap selects, parts of the message don't act.
+                    e.prevent_default();
+                    haptics::play(Haptic::Click);
+                    select();
                 }
                 finish_on_end();
             })

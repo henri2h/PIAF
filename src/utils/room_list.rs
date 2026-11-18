@@ -49,6 +49,39 @@ pub struct RoomSummary {
     sort_key: SortKey,
 }
 
+/// What a room's avatar is drawn from (see `components::room_avatar`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomLook {
+    pub is_dm: bool,
+    pub has_avatar: bool,
+    /// `None`: not looked up (the members stand in).
+    pub heroes: Option<Heroes>,
+}
+
+impl RoomLook {
+    pub fn of(room: &Room) -> Self {
+        let is_dm = is_dm(room);
+        let has_avatar = has_avatar(room);
+        Self {
+            is_dm,
+            has_avatar,
+            heroes: (!is_dm && !has_avatar).then(|| heroes_of(room)),
+        }
+    }
+}
+
+fn is_dm(room: &Room) -> bool {
+    (room.state() == RoomState::Invited)
+        .then(|| invite_is_direct(room.room_id()))
+        .flatten()
+        .unwrap_or_else(|| room.is_dm())
+}
+
+/// An empty URL (avatar removed) counts as none.
+fn has_avatar(room: &Room) -> bool {
+    room.avatar_url().is_some_and(|u| u.is_valid())
+}
+
 /// What a room without a picture needs to draw its avatar from its heroes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heroes {
@@ -88,6 +121,16 @@ fn heroes_of(room: &Room) -> Heroes {
     }
 }
 
+impl RoomSummary {
+    pub fn look(&self) -> RoomLook {
+        RoomLook {
+            is_dm: self.is_dm,
+            has_avatar: self.has_avatar,
+            heroes: self.heroes.clone(),
+        }
+    }
+}
+
 impl PartialEq for RoomSummary {
     fn eq(&self, other: &Self) -> bool {
         self.room_id == other.room_id
@@ -114,14 +157,17 @@ impl PartialEq for RoomSummary {
 impl RoomSummary {
     pub fn new(room: Room) -> Self {
         let latest = room.latest_event();
-        let latest_ts = latest.timestamp().map(|ts| ts.get().into());
+        let latest_ts: Option<u64> = latest.timestamp().map(|ts| ts.get().into());
+        // A newer verification request (skipped by the SDK's latest event).
+        let latest_ts = crate::utils::room_preview::verification_request_after(
+            room.room_id().as_str(),
+            latest_ts,
+        )
+        .map(|(ts, _)| ts)
+        .or(latest_ts);
         let is_invite = room.state() == RoomState::Invited;
-        let is_dm = is_invite
-            .then(|| invite_is_direct(room.room_id()))
-            .flatten()
-            .unwrap_or_else(|| room.is_dm());
-        // An empty URL (avatar removed) counts as none.
-        let has_avatar = room.avatar_url().is_some_and(|u| u.is_valid());
+        let is_dm = is_dm(&room);
+        let has_avatar = has_avatar(&room);
         let tracked = crate::utils::sync::is_tracked(room.room_id().as_str());
         let heroes = (tracked && !is_dm && !has_avatar).then(|| heroes_of(&room));
         let preview = tracked

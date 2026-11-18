@@ -5,7 +5,7 @@ use crate::utils::const_values::AppColors;
 /// Filled search field with a leading search icon; chain `auto_focus`,
 /// `on_submit`, … on the returned `Input`.
 pub fn search_input(
-    value: impl Into<Writable<String>>,
+    value: impl Into<WritableSetter<String>>,
     placeholder: &'static str,
     c: AppColors,
 ) -> Input {

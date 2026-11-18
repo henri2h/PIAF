@@ -54,7 +54,7 @@ impl Component for Layout {
         });
         // Narrow layouts show one pane: focus follows the route.
         if !is_wide {
-            let routed = if matches!(route, Route::RoomPage { .. }) {
+            let routed = if matches!(route, Route::RoomPage { .. } | Route::ThreadPage { .. }) {
                 Area::Room
             } else {
                 Area::List
@@ -91,6 +91,7 @@ impl Component for Layout {
                     route,
                     Route::HomePage
                         | Route::RoomPage { .. }
+                        | Route::ThreadPage { .. }
                         | Route::RoomSettings { .. }
                         | Route::RoomSearch { .. }
                         | Route::RoomMembers { .. }
@@ -161,6 +162,7 @@ impl Component for Layout {
             .child(body)
             .maybe_child(modal_route.then(|| modal_view(&route)))
             .child(ContextMenuViewer::new())
+            .child(crate::ui::components::VerificationSheet)
             .maybe_child(nav.help_open.read().then(|| help_overlay(c, nav)))
     }
 }

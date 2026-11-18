@@ -96,6 +96,8 @@ pub struct MediaEntry {
     /// Unique per entry (a message can hold several links).
     pub key: String,
     pub event_id: Option<String>,
+    /// User ID of the sender, to tell apart people with the same name.
+    pub sender_id: String,
     pub sender_name: String,
     pub timestamp: String,
     pub date_key: String,
@@ -170,6 +172,7 @@ pub fn entries(item: &TimelineItem) -> Vec<MediaEntry> {
     let entry = |key: String, content| MediaEntry {
         key,
         event_id: event_id.clone(),
+        sender_id: event.sender().to_string(),
         sender_name: sender_name.clone(),
         timestamp: format_timestamp(event.timestamp()),
         date_key: format_date_key(event.timestamp()),

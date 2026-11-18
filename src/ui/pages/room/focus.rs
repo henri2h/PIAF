@@ -1,14 +1,9 @@
 //! Scroll-to-event: `FOCUS_EVENT` hand-off from search/bookmarks, and offsets.
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
 use matrix_sdk_ui::timeline::TimelineItem;
 
 use crate::utils::bridge_watch;
 use crate::{FOCUS_EVENT_RX, FOCUS_EVENT_TX};
-
-const DEFAULT_MSG_HEIGHT: f32 = 60.0;
 
 /// Takes the pending focus event if it targets `room_id`. Clears it either way,
 /// so a focus from an aborted navigation can't leak into a later room.
@@ -55,25 +50,10 @@ pub(super) fn row_key(item: &TimelineItem) -> String {
         .unwrap_or_else(|| format!("virtual-{}", item.unique_id().0))
 }
 
-/// Y offset of `event_id` from the top, from measured row heights.
-pub(super) fn event_offset(
-    msgs: &[Arc<TimelineItem>],
-    heights: &HashMap<String, f32>,
-    event_id: &str,
-) -> Option<f32> {
-    let idx = msgs.iter().position(|item| {
-        item.as_event()
-            .and_then(|ev| ev.event_id())
-            .is_some_and(|id| id.as_str() == event_id)
-    })?;
-    let offset = msgs[..idx]
-        .iter()
-        .map(|item| {
-            heights
-                .get(&row_key(item))
-                .copied()
-                .unwrap_or(DEFAULT_MSG_HEIGHT)
-        })
-        .sum();
-    Some(offset)
+/// Whether `row_key(item)` is `key`, without building the string.
+pub(super) fn is_row_key(item: &TimelineItem, key: &str) -> bool {
+    match item.as_event().and_then(|e| e.event_id()) {
+        Some(id) => id.as_str() == key,
+        None => key.strip_prefix("virtual-") == Some(item.unique_id().0.as_str()),
+    }
 }

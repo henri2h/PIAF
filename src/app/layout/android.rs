@@ -32,7 +32,13 @@ impl Component for Layout {
                     | Route::LoginPage
                     | Route::BookmarksPage
                     | Route::SearchPage
+                    | Route::Settings
+                    | Route::SettingsProfile
+                    | Route::SettingsSecurity
+                    | Route::SettingsNotifications
+                    | Route::SettingsAppearance
                     | Route::RoomPage { .. }
+                    | Route::ThreadPage { .. }
                     | Route::RoomSearch { .. }
                     | Route::RoomSettings { .. }
                     | Route::RoomMediaPage { .. }
@@ -61,6 +67,7 @@ impl Component for Layout {
             .background(c.surface)
             .native_router()
             .child(ContextMenuViewer::new())
+            .child(crate::ui::components::VerificationSheet)
             .on_global_key_down(move |e: Event<KeyboardEventData>| {
                 if e.key != Key::Named(NamedKey::BrowserBack) {
                     return;
