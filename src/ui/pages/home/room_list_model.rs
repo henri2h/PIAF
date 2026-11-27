@@ -174,13 +174,25 @@ pub enum ListRow {
         expanded: bool,
     },
     Header(Section),
+    /// The low-priority section's header, which folds its rooms away
+    /// (`expanded`: listed below it).
+    LowPriority {
+        count: usize,
+        expanded: bool,
+    },
     /// Index into the rooms given to [`list_rows`].
     Room(usize),
 }
 
 /// Rows for `rooms` (sorted by section): invites fold into one row from two
-/// on, and section headers show only when the other rooms span several sections.
-pub fn list_rows(rooms: &[RoomSummary], invites_expanded: bool) -> Vec<ListRow> {
+/// on, and section headers show only when the other rooms span several
+/// sections. The low-priority section folds under its header unless
+/// `low_priority_expanded`.
+pub fn list_rows(
+    rooms: &[RoomSummary],
+    invites_expanded: bool,
+    low_priority_expanded: bool,
+) -> Vec<ListRow> {
     let mut rows = Vec::with_capacity(rooms.len() + 4);
     let invites: Vec<usize> = (0..rooms.len()).filter(|&i| rooms[i].is_invite).collect();
     if invites.len() >= 2 {
@@ -201,11 +213,23 @@ pub fn list_rows(rooms: &[RoomSummary], invites_expanded: bool) -> Vec<ListRow> 
         let Some(section) = Section::of(room) else {
             continue;
         };
+        let folded = headers && section == Section::LowPriority && !low_priority_expanded;
         if headers && current != Some(section) {
-            rows.push(ListRow::Header(section));
+            rows.push(match section {
+                Section::LowPriority => ListRow::LowPriority {
+                    count: rooms[i..]
+                        .iter()
+                        .filter(|r| Section::of(r) == Some(section))
+                        .count(),
+                    expanded: low_priority_expanded,
+                },
+                _ => ListRow::Header(section),
+            });
             current = Some(section);
         }
-        rows.push(ListRow::Room(i));
+        if !folded {
+            rows.push(ListRow::Room(i));
+        }
     }
     rows
 }
@@ -276,7 +300,7 @@ mod tests {
     async fn one_invite_stays_a_room_row() {
         let rooms = rooms(1, &["", ""]).await;
         assert_eq!(
-            list_rows(&rooms, false),
+            list_rows(&rooms, false, false),
             vec![ListRow::Room(0), ListRow::Room(1), ListRow::Room(2)]
         );
     }
@@ -288,13 +312,16 @@ mod tests {
             count: 2,
             expanded: false,
         };
-        assert_eq!(list_rows(&rooms, false), vec![folded, ListRow::Room(2)]);
+        assert_eq!(
+            list_rows(&rooms, false, false),
+            vec![folded, ListRow::Room(2)]
+        );
         let expanded = ListRow::Invites {
             count: 2,
             expanded: true,
         };
         assert_eq!(
-            list_rows(&rooms, true),
+            list_rows(&rooms, true, false),
             vec![
                 expanded,
                 ListRow::Room(0),
@@ -308,21 +335,35 @@ mod tests {
     async fn headers_only_across_sections() {
         let plain = rooms(0, &["", ""]).await;
         assert_eq!(
-            list_rows(&plain, false),
+            list_rows(&plain, false, false),
             vec![ListRow::Room(0), ListRow::Room(1)]
         );
 
-        let mixed = rooms(0, &["m.favourite", "", "m.lowpriority"]).await;
+        let mixed = rooms(0, &["m.favourite", "", "m.lowpriority", "m.lowpriority"]).await;
+        let low = |expanded| ListRow::LowPriority { count: 2, expanded };
         assert_eq!(
-            list_rows(&mixed, false),
+            list_rows(&mixed, false, true),
             vec![
                 ListRow::Header(Section::Favourites),
                 ListRow::Room(0),
                 ListRow::Header(Section::Conversations),
                 ListRow::Room(1),
-                ListRow::Header(Section::LowPriority),
+                low(true),
                 ListRow::Room(2),
+                ListRow::Room(3),
             ]
+        );
+        // Folded: the header alone.
+        assert_eq!(list_rows(&mixed, false, false)[4..], [low(false)]);
+    }
+
+    /// Low priority rooms alone (the More tab's page): no header, nothing folded.
+    #[tokio::test]
+    async fn low_priority_alone_is_listed() {
+        let low = rooms(0, &["m.lowpriority", "m.lowpriority"]).await;
+        assert_eq!(
+            list_rows(&low, false, false),
+            vec![ListRow::Room(0), ListRow::Room(1)]
         );
     }
 

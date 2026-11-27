@@ -42,6 +42,7 @@ impl Component for MailboxRooms {
                         filter_bar: None,
                         scope: None,
                         position_key: format!("mailbox/{:?}/{:?}", self.mailbox, self.filter),
+                        trailing_space: 0.,
                     }),
             )
     }

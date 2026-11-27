@@ -87,7 +87,7 @@ pub async fn search(room_id: &str, query: &str) -> Vec<Hit> {
             None => search_local(&room, query).await,
         }
     };
-    hits.sort_by(|a, b| b.ts.cmp(&a.ts));
+    hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
     hits.dedup_by(|a, b| a.event_id == b.event_id);
     resolve_names(&room, &mut hits).await;
     hits

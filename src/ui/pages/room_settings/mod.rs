@@ -10,11 +10,10 @@ use matrix_sdk::ruma::events::room::MediaSource;
 
 use crate::app::navigation::push;
 use crate::ui::components::{
-    Avatar, HoverableExt, ListItem, MediaViewer, MediaViewerItem, TopAppBar, UserPopupInfo,
-    UserPopupOverlay, ViewerSource, confirm_dialog, use_app_bar_tint,
+    HoverableExt, ListItem, MediaViewer, MediaViewerItem, TopAppBar, UserPopupInfo,
+    UserPopupOverlay, ViewerSource, confirm_dialog, room_avatar_of, use_app_bar_tint,
 };
 use crate::ui::pages::room_members::member_row;
-use crate::utils::avatars::AvatarSource;
 use crate::utils::bridges::{self, BridgeInfo};
 use crate::utils::const_values::AppColors;
 use crate::utils::haptics::{self, Haptic};
@@ -199,19 +198,15 @@ fn header(
     } else {
         96.
     };
-    let avatar = Avatar {
-        size,
-        source: Some(AvatarSource::Room(room_id.to_string())),
-        name: info.name.clone(),
-        color: crate::utils::id_color(room_id),
-    };
+    // Like the room list: a group without a picture shows its members.
+    let avatar = room_avatar_of(room_id, &info.name, size, c.surface);
     let avatar = if info.avatar_url.is_some() {
         rect()
             .on_press(move |_| avatar_viewer.set(Some(AVATAR_KEY.to_string())))
             .child(avatar)
             .hoverable(Size::auto(), Size::auto(), size / 2.)
     } else {
-        avatar.into_element()
+        avatar
     };
     rect()
         .vertical()
@@ -461,6 +456,8 @@ fn leave_confirm_overlay(
     mut open: State<bool>,
     mut leaving: State<bool>,
 ) -> Element {
+    // The page's: a task of the dialog would end as it closes.
+    let scope = current_scope_id();
     confirm_dialog(
         "Leave room?",
         "You will leave this room. You can rejoin later if it is public or if you get an invite.",
@@ -470,18 +467,21 @@ fn leave_confirm_overlay(
             open.set(false);
             leaving.set(true);
             let room_id = room_id.clone();
-            spawn(async move {
-                let left = crate::utils::on_tokio(async move {
-                    match crate::utils::matrix::get_room(&room_id) {
-                        Some(room) => room.leave().await.is_ok(),
-                        None => false,
+            spawn_in_scope(
+                async move {
+                    let left = crate::utils::on_tokio(async move {
+                        match crate::utils::matrix::get_room(&room_id) {
+                            Some(room) => room.leave().await.is_ok(),
+                            None => false,
+                        }
+                    });
+                    if left.await.unwrap_or(false) {
+                        RouterContext::get().push(Route::HomePage);
                     }
-                });
-                if left.await.unwrap_or(false) {
-                    let _ = RouterContext::get().push(Route::HomePage);
-                }
-                leaving.set(false);
-            });
+                    leaving.set(false);
+                },
+                scope,
+            );
         },
     )
     .into_element()

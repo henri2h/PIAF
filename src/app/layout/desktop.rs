@@ -25,7 +25,7 @@ const SIDE_PANEL_WIDTH: f32 = 400.;
 /// Desktop: one, two (list | room) or three (list | room | settings) panels by width.
 impl Component for Layout {
     fn render(&self) -> impl IntoElement {
-        use_init_theme(|| effective_theme(crate::app::theme::load_is_dark()));
+        use_init_theme(|| effective_theme(crate::app::theme::load_choice()));
 
         let c = use_app_colors();
         let mut width: State<f32> = use_state(|| 0.0f32);
@@ -176,7 +176,7 @@ fn modal_view(route: &Route) -> Element {
         .height(Size::px(680.))
         .padding(Gaps::new_all(0.))
         .on_close_request(|_| {
-            let _ = RouterContext::get().push(Route::HomePage);
+            RouterContext::get().push(Route::HomePage);
         })
         .child(
             rect()
@@ -279,7 +279,7 @@ fn on_key(
                     let mut area = nav.area;
                     area.set(Area::List);
                 } else {
-                    let _ = RouterContext::get().push(Route::HomePage);
+                    RouterContext::get().push(Route::HomePage);
                 }
             }
         }

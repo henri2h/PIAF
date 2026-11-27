@@ -151,6 +151,8 @@ class PushReceiver : PushService() {
         external fun nativeMarkRead(account: String, roomId: String, eventId: String): Boolean
         /** System bar and keyboard insets, in dp (`MainActivity`). */
         external fun nativeSetInsets(top: Float, bottom: Float, ime: Float)
+        /** The back gesture (`MainActivity`): phase 0 dragging, 1 cancelled, 2 released, 3 callback registered. */
+        external fun nativeBackGesture(phase: Int, progress: Float, fromLeft: Boolean)
     }
 
     companion object {

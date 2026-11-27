@@ -346,3 +346,29 @@ pub unsafe extern "C" fn Java_dev_piaf_app_PushReceiver_00024NativeBridge_native
 ) {
     crate::utils::insets::set(crate::utils::insets::Insets { top, bottom, ime });
 }
+
+/// The predictive back gesture from `MainActivity`: phase 0 dragging
+/// (`progress` 0 to 1), 1 cancelled, 2 released, 3 the callback registered
+/// (back no longer comes as a key event).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_piaf_app_PushReceiver_00024NativeBridge_nativeBackGesture(
+    _env: JNIEnv,
+    _class: JClass,
+    phase: jni::sys::jint,
+    progress: jni::sys::jfloat,
+    from_left: jni::sys::jboolean,
+) {
+    use crate::app::navigation::{BackGesture, set_back_gesture};
+    if phase == 3 {
+        crate::app::navigation::BACK_CALLBACK.store(true, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
+    set_back_gesture(match phase {
+        0 => BackGesture::Dragging {
+            progress,
+            from_left: from_left != 0,
+        },
+        2 => BackGesture::Released { seq: 0 },
+        _ => BackGesture::Idle,
+    });
+}

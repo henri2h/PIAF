@@ -176,7 +176,8 @@ impl RowInteraction {
         let reveal_recontact = offset > 4.0;
         let reveal_archive = offset < -4.0;
         let past_commit = offset.abs() > SWIPE.commit;
-        let icon_size = if past_commit { 26. } else { 22. };
+        // The action grows in with the swipe; its name shows once releasing commits it.
+        let progress = (offset.abs() / SWIPE.commit).min(1.);
 
         let (panel_bg, align, padding, action) = if reveal_recontact {
             (
@@ -186,7 +187,8 @@ impl RowInteraction {
                 swipe_action(
                     freya_icons::lucide::user_check(),
                     "Recontact",
-                    icon_size,
+                    progress,
+                    past_commit,
                     c.on_primary,
                 ),
             )
@@ -198,7 +200,8 @@ impl RowInteraction {
                 swipe_action(
                     freya_icons::lucide::archive(),
                     "Archive",
-                    icon_size,
+                    progress,
+                    past_commit,
                     c.on_surface,
                 ),
             )
@@ -352,23 +355,40 @@ impl RowInteraction {
     }
 }
 
-/// A swipe panel's icon with its action's name below.
-fn swipe_action(icon: Bytes, name: &'static str, icon_size: f32, color: (u8, u8, u8)) -> Element {
+/// A swipe panel's icon, growing in with the swipe's `progress` (0 to 1),
+/// with its action's name below once `committed` (its space kept before, so
+/// the icon doesn't jump).
+fn swipe_action(
+    icon: Bytes,
+    name: &'static str,
+    progress: f32,
+    committed: bool,
+    color: (u8, u8, u8),
+) -> Element {
+    let icon_size = if committed { 26. } else { 16. + 6. * progress };
     rect()
         .cross_align(Alignment::Center)
         .spacing(4.)
         .child(
-            SvgViewer::new(icon)
-                .width(Size::px(icon_size))
-                .height(Size::px(icon_size))
-                .color(color),
+            rect()
+                .center()
+                .width(Size::px(26.))
+                .height(Size::px(26.))
+                .opacity(if committed { 1. } else { 0.3 + 0.7 * progress })
+                .child(
+                    SvgViewer::new(icon)
+                        .width(Size::px(icon_size))
+                        .height(Size::px(icon_size))
+                        .color(color),
+                ),
         )
         .child(
             label()
                 .text(name)
                 .font_size(12.)
                 .font_weight(FontWeight::MEDIUM)
-                .color(color),
+                .color(color)
+                .opacity(if committed { 1. } else { 0. }),
         )
         .into_element()
 }

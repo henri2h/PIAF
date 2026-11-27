@@ -58,6 +58,7 @@ class MainActivity : NativeActivity() {
         AudioRecorder.attach(this)
         AudioPlayer.attach(this)
         VideoActivity.attach(this)
+        if (Build.VERSION.SDK_INT >= 33) registerBackCallback()
 
         RoomNotifications.ensureChannel(this)
         requestNotificationPermission()
@@ -116,8 +117,51 @@ class MainActivity : NativeActivity() {
         if (PushReceiver.NativeBridge.tryLoad()) PushReceiver.NativeBridge.nativeOpenRoom(account, roomId)
     }
 
-    // Still called: the manifest opts out of predictive back
-    // (enableOnBackInvokedCallback="false"), which this lint ignores.
+    /**
+     * Predictive back: the gesture's progress goes to the app, which previews
+     * leaving the page; the release goes back. Always registered: at the
+     * root, the app shows "Press back again to exit" itself.
+     */
+    @androidx.annotation.RequiresApi(33)
+    private fun registerBackCallback() {
+        val priority = android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+        val callback = if (Build.VERSION.SDK_INT >= 34) {
+            object : android.window.OnBackAnimationCallback {
+                private var startX = 0f
+
+                override fun onBackStarted(e: android.window.BackEvent) {
+                    startX = e.touchX
+                    progressed(e)
+                }
+                override fun onBackProgressed(e: android.window.BackEvent) = progressed(e)
+                override fun onBackCancelled() = reportBack(1, 0f, true)
+                override fun onBackInvoked() = reportBack(2, 1f, true)
+
+                // The system's progress can stay at 0 (seen on Android 16):
+                // also from the finger's travel, full at 40% of the width.
+                private fun progressed(e: android.window.BackEvent) {
+                    val width = window.decorView.width.coerceAtLeast(1)
+                    val travel = kotlin.math.abs(e.touchX - startX) / (width * 0.4f)
+                    val progress = maxOf(e.progress, travel.coerceIn(0f, 1f))
+                    reportBack(0, progress, e.swipeEdge == android.window.BackEvent.EDGE_LEFT)
+                }
+            }
+        } else {
+            android.window.OnBackInvokedCallback { reportBack(2, 1f, true) }
+        }
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(priority, callback)
+        // From now on back comes through the callback; the key event the
+        // native window still gets must be ignored, or back runs twice.
+        reportBack(3, 0f, true)
+    }
+
+    private fun reportBack(phase: Int, progress: Float, fromLeft: Boolean) {
+        if (PushReceiver.NativeBridge.tryLoad()) {
+            PushReceiver.NativeBridge.nativeBackGesture(phase, progress, fromLeft)
+        }
+    }
+
+    // Android 12 (no back callback): back arrives as a key event instead.
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {

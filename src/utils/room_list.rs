@@ -240,18 +240,20 @@ pub fn sort_rooms_by_recency(rooms: &mut Vec<Room>) {
             (key, r)
         })
         .collect();
-    keyed.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    keyed.sort_unstable_by_key(|k| std::cmp::Reverse(k.0));
     rooms.extend(keyed.into_iter().map(|(_, r)| r));
 }
 
-/// Joined rooms and invites. Joined spaces aren't chats: they have their
-/// own tabs (see `spaces`); invites to one stay, to be accepted.
+/// The rooms shown as chats: joined rooms and invites, but not joined spaces
+/// (the space rail and tab list them; invites to one stay, to be accepted)
+/// nor social profiles and groups (the feed shows them).
 fn listed_rooms(client: &matrix_sdk::Client) -> Vec<Room> {
     client
         .joined_rooms()
         .into_iter()
         .filter(|room| !room.is_space())
         .chain(client.invited_rooms())
+        .filter(|room| !crate::utils::social::is_social(room))
         .collect()
 }
 

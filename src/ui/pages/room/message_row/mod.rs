@@ -5,6 +5,7 @@ mod link_preview;
 mod meta;
 mod notices;
 mod opening;
+mod poll;
 mod reactions;
 mod receipts;
 mod reply_quote;
@@ -59,8 +60,9 @@ const AVATAR_SIZE: f32 = 32.;
 /// on Android not when it is the lift of a swipe-to-reply or a long press.
 #[derive(Clone, Copy)]
 pub(super) struct PressGuard {
+    /// The row's swipe and long press; `None` outside a chat row (a post card).
     #[cfg(target_os = "android")]
-    gesture: super::message_gesture::MessageGesture,
+    gesture: Option<super::message_gesture::MessageGesture>,
     /// In selection mode a tap selects the message instead.
     selecting: bool,
 }
@@ -71,7 +73,7 @@ impl PressGuard {
             return false;
         }
         #[cfg(target_os = "android")]
-        return self.gesture.allows_press();
+        return self.gesture.is_none_or(|g| g.allows_press());
         #[cfg(not(target_os = "android"))]
         true
     }
@@ -114,7 +116,7 @@ impl Component for MessageRow {
         let selecting = selection.is_some();
         let guard = PressGuard {
             #[cfg(target_os = "android")]
-            gesture,
+            gesture: Some(gesture),
             selecting,
         };
 
@@ -160,9 +162,12 @@ impl Component for MessageRow {
 
                 #[cfg(not(target_os = "android"))]
                 let row = {
-                    let hover_bar = hover_bar_opacity.and_then(|opacity| {
-                        let bar = self.hover_bar(event, message.as_ref()?, ui, c);
-                        Some(rect().key("hover-bar").opacity(opacity).child(bar))
+                    // Messages and polls (the menu has nothing for the rest).
+                    let has_menu =
+                        message.is_some() || matches!(msg_like.kind, MsgLikeKind::Poll(_));
+                    let hover_bar = hover_bar_opacity.filter(|_| has_menu).map(|opacity| {
+                        let bar = self.hover_bar(event, message.as_ref(), ui, c);
+                        rect().key("hover-bar").opacity(opacity).child(bar)
                     });
                     let is_me = self.is_me(event);
                     let (row, bubble_col) = row;
@@ -270,7 +275,7 @@ impl MessageRow {
         let (content, message) = match &msg_like.kind {
             MsgLikeKind::Message(message) => (
                 message_content(
-                    message,
+                    message.msgtype(),
                     ContentCtx {
                         room_id: &self.room_id,
                         item_key: event_id
@@ -289,11 +294,33 @@ impl MessageRow {
                         is_me,
                         image_viewer: ui.image_viewer,
                         guard,
+                        media_w: content::MEDIA_W,
                     },
                     c,
                 )?,
                 Some(message),
             ),
+            MsgLikeKind::Poll(poll) => {
+                let tx = self.action_tx.clone();
+                let on_vote: poll::OnVote = std::rc::Rc::new(move |poll_id, answers| {
+                    let _ = tx.send(MsgAction::Vote { poll_id, answers });
+                });
+                (
+                    poll::poll_content(
+                        poll::PollCtx {
+                            poll,
+                            event_id: event_id.clone(),
+                            my_user_id: self.my_user_id.as_deref(),
+                            is_me,
+                            on_vote,
+                            guard,
+                            width: Size::px(poll::POLL_W),
+                        },
+                        c,
+                    ),
+                    None,
+                )
+            }
             MsgLikeKind::Redacted => (
                 placeholder(freya_icons::lucide::trash_2(), "Message deleted", muted),
                 None,
@@ -400,7 +427,7 @@ impl MessageRow {
             .corner_radius(radius)
             .maybe(!media_only, |b| {
                 b.background(if is_me {
-                    c.primary
+                    c.bubble_me_bg
                 } else {
                     c.surface_container
                 })
@@ -558,13 +585,13 @@ impl MessageRow {
     fn hover_bar(
         &self,
         event: &EventTimelineItem,
-        message: &Message,
+        message: Option<&Message>,
         ui: RoomUiCtx,
         c: AppColors,
     ) -> Element {
         let tx = self.action_tx.clone();
         let event_id = event.event_id().map(|id| id.to_string());
-        let reply_to = reply_target(event, message);
+        let reply_to = message.and_then(|m| reply_target(event, m));
         let item = self.item.clone();
         let mut action_popup = ui.action_popup;
         super::message_hover_bar::hover_bar(
@@ -684,4 +711,63 @@ fn readers(event: &EventTimelineItem) -> Vec<String> {
         .filter(|uid| *uid != event.sender())
         .map(|uid| uid.to_string())
         .collect()
+}
+
+/// A poll posted outside the timeline (a feed card), full width; a tap on
+/// an answer calls `on_vote(poll event id, answer ids)`.
+pub(crate) fn post_poll(
+    poll: &matrix_sdk_ui::timeline::PollState,
+    event_id: Option<String>,
+    on_vote: impl Fn(String, Vec<String>) + 'static,
+    c: AppColors,
+) -> Element {
+    let me = crate::utils::matrix::my_user_id();
+    poll::poll_content(
+        poll::PollCtx {
+            poll,
+            event_id,
+            my_user_id: me.as_deref(),
+            is_me: false,
+            on_vote: std::rc::Rc::new(on_vote),
+            guard: PressGuard {
+                #[cfg(target_os = "android")]
+                gesture: None,
+                selecting: false,
+            },
+            width: Size::fill(),
+        },
+        c,
+    )
+}
+
+/// A post's content outside the timeline (a feed card): the same text,
+/// images, files… as a received message, pictures `media_w` wide. A tapped
+/// image sets `image_viewer` to its key, like in a room.
+pub(crate) fn post_content(
+    msgtype: &MessageType,
+    room_id: &str,
+    item_key: String,
+    sender_name: &str,
+    image_viewer: State<Option<String>>,
+    media_w: f32,
+    c: AppColors,
+) -> Option<Element> {
+    message_content(
+        msgtype,
+        ContentCtx {
+            room_id,
+            item_key,
+            uploading: None,
+            sender_name,
+            is_me: false,
+            image_viewer,
+            guard: PressGuard {
+                #[cfg(target_os = "android")]
+                gesture: None,
+                selecting: false,
+            },
+            media_w,
+        },
+        c,
+    )
 }

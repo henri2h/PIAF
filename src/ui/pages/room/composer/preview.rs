@@ -26,10 +26,8 @@ impl PartialEq for PendingAttachment {
 
 impl PendingAttachment {
     pub fn new(file: PickedFile) -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
-            key: format!("pending-attachment-{n}"),
+            key: crate::utils::unique_key("pending-attachment"),
             name: file.file_name,
             mime: file.mime,
             bytes: file.bytes.into(),
@@ -59,9 +57,11 @@ impl Component for AttachmentPreview {
         let mut pending = self.pending;
         let caption = use_state(String::new);
         let dismiss = use_state(|| false);
-        use_back_handler(move || {
-            let mut pending = pending;
-            pending.set(None);
+        use_back_handler(move |back| {
+            if back == crate::app::navigation::Back::Handle {
+                let mut pending = pending;
+                pending.set(None);
+            }
             true
         });
 

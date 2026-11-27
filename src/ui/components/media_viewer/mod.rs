@@ -188,6 +188,20 @@ impl Component for MediaViewer {
     }
 }
 
+/// `viewer` over the whole page (the page stays mounted underneath: a
+/// composer keeps its text, a list its position). `layer`: above the page's
+/// own floating elements.
+pub fn viewer_overlay(viewer: MediaViewer, layer: i16) -> Element {
+    rect()
+        .position(Position::new_absolute().top(0.).left(0.))
+        .layer(layer)
+        // Not `expanded()`: that is the space the siblings leave, none here.
+        .width(Size::percent(100.))
+        .height(Size::percent(100.))
+        .child(viewer)
+        .into_element()
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;

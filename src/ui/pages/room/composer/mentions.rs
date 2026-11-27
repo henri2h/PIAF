@@ -114,49 +114,6 @@ pub(super) fn suggestion_list(
         .into_element()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn member(user_id: &str, name: &str) -> MemberItem {
-        MemberItem {
-            user_id: user_id.into(),
-            display_name: name.into(),
-            power_level: 0,
-        }
-    }
-
-    #[test]
-    fn query_before_the_cursor() {
-        assert_eq!(mention_query("hi @an", 6), Some((3, "an".into())));
-        assert_eq!(mention_query("@", 1), Some((0, String::new())));
-        assert_eq!(mention_query("hi @an more", 11), None);
-        assert_eq!(mention_query("me@x", 4), None);
-        // UTF-16 positions: the emoji counts for two.
-        assert_eq!(mention_query("😀 @b", 5), Some((3, "b".into())));
-    }
-
-    #[test]
-    fn inserting_replaces_the_query() {
-        assert_eq!(
-            insert_mention("hi @an!", 3, 6, "Ann"),
-            ("hi @Ann !".to_string(), 8)
-        );
-    }
-
-    #[test]
-    fn prefix_matches_first_and_not_me() {
-        let members = [
-            member("@zed:x", "Bob Ann"),
-            member("@ann:x", "Ann"),
-            member("@me:x", "Annie"),
-        ];
-        let found = suggestions(&members, "ann", Some("@me:x"));
-        let ids: Vec<_> = found.iter().map(|m| m.user_id.as_str()).collect();
-        assert_eq!(ids, ["@ann:x", "@zed:x"]);
-    }
-}
-
 pub(super) struct Mentions {
     /// People picked so far, for the `Draft`.
     pub picked: State<Vec<Mention>>,
@@ -230,5 +187,48 @@ pub(super) fn use_mentions(
         picked,
         suggested,
         pick,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(user_id: &str, name: &str) -> MemberItem {
+        MemberItem {
+            user_id: user_id.into(),
+            display_name: name.into(),
+            power_level: 0,
+        }
+    }
+
+    #[test]
+    fn query_before_the_cursor() {
+        assert_eq!(mention_query("hi @an", 6), Some((3, "an".into())));
+        assert_eq!(mention_query("@", 1), Some((0, String::new())));
+        assert_eq!(mention_query("hi @an more", 11), None);
+        assert_eq!(mention_query("me@x", 4), None);
+        // UTF-16 positions: the emoji counts for two.
+        assert_eq!(mention_query("😀 @b", 5), Some((3, "b".into())));
+    }
+
+    #[test]
+    fn inserting_replaces_the_query() {
+        assert_eq!(
+            insert_mention("hi @an!", 3, 6, "Ann"),
+            ("hi @Ann !".to_string(), 8)
+        );
+    }
+
+    #[test]
+    fn prefix_matches_first_and_not_me() {
+        let members = [
+            member("@zed:x", "Bob Ann"),
+            member("@ann:x", "Ann"),
+            member("@me:x", "Annie"),
+        ];
+        let found = suggestions(&members, "ann", Some("@me:x"));
+        let ids: Vec<_> = found.iter().map(|m| m.user_id.as_str()).collect();
+        assert_eq!(ids, ["@ann:x", "@zed:x"]);
     }
 }

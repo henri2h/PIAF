@@ -248,29 +248,24 @@ async fn watch_room_updates(client: Client) {
     let mut updates = client.subscribe_to_all_room_updates();
     // Invites restored from the store, before any sync update.
     resolve_invite_dm_flags(&client).await;
-    loop {
-        match updates.recv().await {
-            update @ (Ok(_) | Err(RecvError::Lagged(_))) => {
-                resolve_invite_dm_flags(&client).await;
-                // Only the rooms in the update can have changed (their room info
-                // updates come too, `m.direct` included); a missed one, all.
-                match update {
-                    Ok(update) => {
-                        for room_id in update.iter_all_room_ids() {
-                            refresh_room("sync", room_id.as_str());
-                        }
-                    }
-                    Err(_) => refresh("sync"),
-                }
-                #[cfg(target_os = "android")]
-                {
-                    let client = client.clone();
-                    tokio::spawn(async move {
-                        crate::utils::push::cancel_read_notifications_after_sync(&client).await;
-                    });
+    while let update @ (Ok(_) | Err(RecvError::Lagged(_))) = updates.recv().await {
+        resolve_invite_dm_flags(&client).await;
+        // Only the rooms in the update can have changed (their room info
+        // updates come too, `m.direct` included); a missed one, all.
+        match update {
+            Ok(update) => {
+                for room_id in update.iter_all_room_ids() {
+                    refresh_room("sync", room_id.as_str());
                 }
             }
-            Err(RecvError::Closed) => break,
+            Err(_) => refresh("sync"),
+        }
+        #[cfg(target_os = "android")]
+        {
+            let client = client.clone();
+            tokio::spawn(async move {
+                crate::utils::push::cancel_read_notifications_after_sync(&client).await;
+            });
         }
     }
 }

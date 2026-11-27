@@ -15,7 +15,7 @@ use crate::utils::haptics::{self, Haptic};
 /// redirects (session restore, after leaving a room…) push directly.
 pub fn push(route: Route) {
     haptics::play(Haptic::Click);
-    let _ = RouterContext::get().push(route);
+    RouterContext::get().push(route);
 }
 
 /// Opens a room after a tap (with the navigation haptic).
@@ -32,7 +32,7 @@ fn open_room(room_id: String) {
             .expect("not initialized")
             .send(Some(room_id.clone()));
     }
-    let _ = RouterContext::get().push(Route::RoomPage { room_id });
+    RouterContext::get().push(Route::RoomPage { room_id });
 }
 
 /// Opens the thread of `thread_root` after a tap. Wide mode shows it in the
@@ -57,22 +57,33 @@ pub fn navigate_to_room_at_event(room_id: String, event_id: String) {
 /// wide-mode panel and returns to the room list.
 pub fn close_room() {
     let _ = ACTIVE_ROOM_TX.get().expect("not initialized").send(None);
-    let _ = RouterContext::get().replace(Route::HomePage);
+    RouterContext::get().replace(Route::HomePage);
 }
+
+/// What a back handler is asked: whether it would take the back gesture
+/// (the predictive back preview), or to take it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Back {
+    Check,
+    Handle,
+}
+
+type BackHandler = Rc<dyn Fn(Back) -> bool>;
 
 thread_local! {
     /// Overlays that take the system back gesture before the router
     /// (innermost last): an open media viewer closes instead of the page.
-    static BACK_HANDLERS: RefCell<Vec<(u64, Rc<dyn Fn() -> bool>)>> = const { RefCell::new(Vec::new()) };
+    static BACK_HANDLERS: RefCell<Vec<(u64, BackHandler)>> = const { RefCell::new(Vec::new()) };
     static NEXT_BACK_HANDLER: Cell<u64> = const { Cell::new(0) };
 }
 
 /// While the component is mounted, the back gesture first runs `handler`;
-/// it returns whether it handled it (else the router goes back).
-pub fn use_back_handler(handler: impl Fn() -> bool + 'static) {
+/// it returns whether it takes it (else the router goes back), and acts
+/// only for [`Back::Handle`].
+pub fn use_back_handler(handler: impl Fn(Back) -> bool + 'static) {
     let id = freya::prelude::use_hook(|| {
         let id = NEXT_BACK_HANDLER.replace(NEXT_BACK_HANDLER.get() + 1);
-        let handler: Rc<dyn Fn() -> bool> = Rc::new(handler);
+        let handler: BackHandler = Rc::new(handler);
         BACK_HANDLERS.with(|h| h.borrow_mut().push((id, handler)));
         id
     });
@@ -85,7 +96,15 @@ pub fn use_back_handler(handler: impl Fn() -> bool + 'static) {
 pub fn handle_back() -> bool {
     let handlers: Vec<_> =
         BACK_HANDLERS.with(|h| h.borrow().iter().map(|(_, f)| f.clone()).collect());
-    handlers.iter().rev().any(|f| f())
+    handlers.iter().rev().any(|f| f(Back::Handle))
+}
+
+/// Whether the back gesture would go to the previous page: no overlay takes
+/// it and the router can go back. The predictive back preview shows only then.
+pub fn back_leaves_page() -> bool {
+    let handlers: Vec<_> =
+        BACK_HANDLERS.with(|h| h.borrow().iter().map(|(_, f)| f.clone()).collect());
+    !handlers.iter().any(|f| f(Back::Check)) && RouterContext::get().can_go_back()
 }
 
 /// Back to the previous route, or the room list when there is none.
@@ -95,7 +114,7 @@ pub fn go_back_or_home() {
     if router.can_go_back() {
         router.go_back();
     } else {
-        let _ = router.push(Route::HomePage);
+        router.push(Route::HomePage);
     }
 }
 
@@ -164,4 +183,44 @@ pub fn use_open_room_requests(ready: bool) {
             _ => open_room(request.room_id.clone()),
         }
     });
+}
+
+/// The system's predictive back gesture (Android 14+), as `MainActivity`
+/// reports it.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum BackGesture {
+    #[default]
+    Idle,
+    /// The finger is swiping in from an edge: `progress` 0 to 1.
+    Dragging { progress: f32, from_left: bool },
+    /// Released past the point of no return: go back. Each release is a new
+    /// value (`seq`), so two in a row both act.
+    Released { seq: u64 },
+}
+
+/// Set once `MainActivity` registered its back callback (Android 13+): back
+/// then comes as [`BackGesture::Released`], and the key event the native
+/// window also gets is ignored.
+pub static BACK_CALLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static BACK_GESTURE: LazyLock<watch::Sender<BackGesture>> =
+    LazyLock::new(|| watch::Sender::new(BackGesture::Idle));
+
+/// Reports the gesture (any thread).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn set_back_gesture(gesture: BackGesture) {
+    let gesture = match gesture {
+        BackGesture::Released { .. } => {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            BackGesture::Released {
+                seq: SEQ.fetch_add(1, Ordering::Relaxed) + 1,
+            }
+        }
+        other => other,
+    };
+    BACK_GESTURE.send_replace(gesture);
+}
+
+pub fn back_gesture() -> watch::Receiver<BackGesture> {
+    BACK_GESTURE.subscribe()
 }

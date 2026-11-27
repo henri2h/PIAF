@@ -108,10 +108,10 @@ pub async fn mutate_bookmarks(f: impl FnOnce(&mut BookmarksEventContent)) {
         .map(|rx| rx.borrow().clone())
         .unwrap_or_default();
     f(&mut content);
-    if save_bookmarks(&client, &content).await.is_ok() {
-        if let Some(tx) = crate::BOOKMARKS_TX.get() {
-            let _ = tx.send(content);
-        }
+    if save_bookmarks(&client, &content).await.is_ok()
+        && let Some(tx) = crate::BOOKMARKS_TX.get()
+    {
+        let _ = tx.send(content);
     }
 }
 

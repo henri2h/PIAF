@@ -38,7 +38,7 @@ pub(super) fn login_submit(
             logging_in.set(false);
             match result {
                 Ok(LoginOutcome::Active) => {
-                    let _ = RouterContext::get().replace(Route::HomePage);
+                    RouterContext::get().replace(Route::HomePage);
                 }
                 // The new account's client opens in a new process.
                 Ok(LoginOutcome::Added) => crate::app::restart::restart(),

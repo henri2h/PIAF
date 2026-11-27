@@ -37,7 +37,7 @@ pub(in crate::ui::pages::room) fn top_row(
             return Some((idx, acc - view_top));
         }
     }
-    (!heights.is_empty()).then(|| (0, acc - view_top))
+    (!heights.is_empty()).then_some((0, acc - view_top))
 }
 
 /// Where a room was left: the row at the top of the view and how many of

@@ -273,7 +273,7 @@ fn meta(s: &RoomSummary, c: AppColors, font_weight: FontWeight) -> Rect {
 fn unread_badge(s: &RoomSummary, c: AppColors) -> Element {
     if s.notifications > 0 || s.mentions > 0 {
         let n = s.notifications.max(s.mentions);
-        let count = crate::utils::count_label(n as u64);
+        let count = crate::utils::count_label(n);
         let (count, background) = if s.mentions > 0 {
             (format!("@ {count}"), c.error)
         } else {

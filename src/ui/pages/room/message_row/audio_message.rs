@@ -128,9 +128,9 @@ impl Component for AudioMessage {
             (
                 c.bubble_me_text,
                 c.timestamp_me,
-                c.on_primary,
-                c.primary,
-                c.on_primary,
+                c.bubble_me_text,
+                c.bubble_me_bg,
+                c.bubble_me_text,
                 c.timestamp_me,
             )
         } else {

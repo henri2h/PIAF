@@ -71,7 +71,7 @@ impl Component for SearchField {
             let composing = composing.clone();
             use_side_effect(move || {
                 let query = value.read().clone();
-                if query != editable.editor().peek().rope().to_string() {
+                if *editable.editor().peek().rope() != query {
                     finish_composition(&composing);
                     set_text(editor_state, query.clone());
                     if focus.peek().is_focused() {
@@ -330,8 +330,8 @@ mod tests {
     use super::SearchField;
 
     thread_local! {
-        static QUERY: RefCell<String> = RefCell::new(String::new());
-        static SUBMITTED: RefCell<Option<String>> = RefCell::new(None);
+        static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
+        static SUBMITTED: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     fn app() -> impl IntoElement {

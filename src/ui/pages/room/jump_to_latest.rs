@@ -23,7 +23,8 @@ pub(super) fn distance_to_end(scroll: ScrollController, content: f32, viewport: 
 }
 
 /// Round button over the timeline's corner while scrolled up, with how many
-/// messages from others arrived since; scrolls to the end. Its own
+/// messages from others arrived since (red with `@` if one mentions you);
+/// scrolls to the end. Its own
 /// component: it re-renders on every scroll step.
 #[derive(PartialEq)]
 pub(super) struct JumpToLatest {
@@ -53,19 +54,22 @@ impl Component for JumpToLatest {
         if !shown(distance, viewport) {
             return rect().into_element();
         }
-        let unread = {
+        // From others; mentions (highlighted by the push rules) mark the badge
+        // like the room list's.
+        let (unread, mentioned) = {
             let messages = self.messages.read();
             let seen = seen.read();
             let from = seen
                 .as_deref()
                 .and_then(|key| messages.iter().rposition(|item| is_row_key(item, key)))
                 .map_or(messages.len(), |i| i + 1);
-            messages[from..]
+            let new: Vec<_> = messages[from..]
                 .iter()
                 .filter_map(|item| item.as_event())
                 .filter(|e| self.my_user_id.as_deref() != Some(e.sender().as_str()))
                 .filter(|e| e.content().as_msglike().is_some())
-                .count()
+                .collect();
+            (new.len(), new.iter().any(|e| e.is_highlighted()))
         };
         let button = rect()
             .corner_radius(BUTTON / 2.)
@@ -92,10 +96,14 @@ impl Component for JumpToLatest {
                 .padding(Gaps::new(0., 6., 0., 6.))
                 .center()
                 .corner_radius(10.)
-                .background(c.primary)
+                .background(if mentioned { c.error } else { c.primary })
                 .child(
                     label()
-                        .text(crate::utils::count_label(unread as u64))
+                        .text(if mentioned {
+                            format!("@ {}", crate::utils::count_label(unread as u64))
+                        } else {
+                            crate::utils::count_label(unread as u64)
+                        })
                         .font_size(11.)
                         .font_weight(FontWeight::BOLD)
                         .color(c.on_primary),

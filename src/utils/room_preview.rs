@@ -67,7 +67,11 @@ pub fn event_preview(raw: &Raw<AnySyncTimelineEvent>) -> Option<(String, String)
 fn fallback_preview(raw: &Raw<AnySyncTimelineEvent>) -> Option<(String, String)> {
     let val = raw.deserialize_as::<serde_json::Value>().ok()?;
     let sender = val.get("sender")?.as_str().filter(|s| !s.is_empty())?;
-    let body = match val.get("type")?.as_str()? {
+    let kind = val.get("type")?.as_str()?;
+    if let Some(question) = poll_question(&val, kind) {
+        return Some((format!("📊 {question}"), sender.to_string()));
+    }
+    let body = match kind {
         "m.sticker" => "🎉 Sticker",
         "m.call.invite" | "m.call.answer" | "m.call.hangup" => "📞 Call",
         "m.room.member" => "Activity",
@@ -87,6 +91,25 @@ fn fallback_preview(raw: &Raw<AnySyncTimelineEvent>) -> Option<(String, String)>
         _ => return None,
     };
     Some((body.to_string(), sender.to_string()))
+}
+
+/// A poll start's question (stable or MSC3381), from raw JSON.
+fn poll_question(val: &serde_json::Value, kind: &str) -> Option<String> {
+    let (block, text) = match kind {
+        "org.matrix.msc3381.poll.start" => {
+            ("org.matrix.msc3381.poll.start", "org.matrix.msc1767.text")
+        }
+        "m.poll.start" => ("m.poll", "m.text"),
+        _ => return None,
+    };
+    let question = val.get("content")?.get(block)?.get("question")?;
+    let text = match question.get(text)? {
+        serde_json::Value::String(s) => s.clone(),
+        // `m.text`: a list of representations.
+        serde_json::Value::Array(reps) => reps.first()?.get("body")?.as_str()?.to_string(),
+        _ => return None,
+    };
+    Some(text.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq)]

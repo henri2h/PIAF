@@ -237,11 +237,9 @@ fn backup_of(state: BackupState, enabled: bool, upload: Option<(usize, usize)>) 
 }
 
 fn percent(done: usize, total: usize) -> u8 {
-    if total == 0 {
-        100
-    } else {
-        ((done.min(total) * 100) / total) as u8
-    }
+    (done.min(total) * 100)
+        .checked_div(total)
+        .map_or(100, |p| p as u8)
 }
 
 /// Whether the server has our cross-signing identity. Asked directly: after

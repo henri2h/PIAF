@@ -13,9 +13,12 @@ mod message_gesture;
 mod message_hover_bar;
 mod message_ops;
 mod message_row;
+pub(crate) use message_row::{post_content, post_poll};
+pub(crate) use room_feed_view::use_room_feed_view;
 mod outgoing;
 mod pinned_banner;
 mod room_app_bar;
+mod room_feed_view;
 mod room_start_banner;
 mod timeline_header;
 mod timeline_row;
@@ -187,10 +190,10 @@ impl Component for RoomView {
             }
         });
         // The back gesture leaves selection mode first.
-        crate::app::navigation::use_back_handler(move || {
+        crate::app::navigation::use_back_handler(move |back| {
             let mut selection = ui.selection;
             let selecting = selection.peek().is_some();
-            if selecting {
+            if selecting && back == crate::app::navigation::Back::Handle {
                 selection.set(None);
             }
             selecting
@@ -260,7 +263,13 @@ impl Component for RoomView {
             .child(TypingIndicator {
                 users: timeline.state.typing_users,
             })
-            .child(composer(ui, &room_id, thread_root.as_deref(), &timeline))
+            .child(composer(
+                ui,
+                &room_id,
+                thread_root.as_deref(),
+                &timeline,
+                "Message",
+            ))
             .maybe_child(viewer)
     }
 }
@@ -274,6 +283,7 @@ fn composer(
     room_id: &str,
     thread_root: Option<&str>,
     timeline: &use_room_timeline::RoomTimeline,
+    placeholder: &'static str,
 ) -> Rect {
     let key = match ui.editing.read().as_ref() {
         Some(editing) => format!("edit-{}", editing.event_id),
@@ -285,6 +295,7 @@ fn composer(
         room_id: room_id.to_string(),
         thread_root: thread_root.map(str::to_string),
         action_tx: timeline.handle.actions(),
+        placeholder,
     })
 }
 

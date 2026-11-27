@@ -10,6 +10,10 @@ use super::Route;
 /// Distance the incoming page slides in from, in pixels.
 const SLIDE: f32 = 48.;
 const DURATION_MS: u64 = 260;
+/// Predictive back: the page shrinks to this scale as the gesture completes,
+/// and rounds its corners.
+const BACK_SCALE: f32 = 0.9;
+const BACK_RADIUS: f32 = 28.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Direction {
@@ -26,7 +30,7 @@ enum Direction {
 }
 
 /// Bottom navigation tabs: siblings, so switching between them only fades.
-const TABS: [&str; 2] = ["/", "/more"];
+const TABS: [&str; 4] = ["/", "/feed", "/spaces", "/more"];
 
 /// Path depth: tabs are 0, `/room/x` is 2, `/room/x/settings` is 3.
 fn depth(path: &str) -> usize {
@@ -94,11 +98,38 @@ impl Component for PageTransition {
             (values.0.value(), values.1.value())
         };
 
+        // While the back gesture would leave this page, it follows the finger.
+        let gesture = *crate::utils::use_watch(&super::navigation::back_gesture()).read();
+        let c = crate::utils::use_app_colors();
+        let back = match gesture {
+            super::navigation::BackGesture::Dragging { progress, .. }
+                if super::navigation::back_leaves_page() =>
+            {
+                Some(progress)
+            }
+            _ => None,
+        };
+        // Always the same wrappers: changing the tree would remount the page.
+        // Eased like the system's own back preview.
+        let t = back.map_or(0., |progress| 1. - (1. - progress).powi(2));
+        let mut frame = rect().expanded().child(
+            rect()
+                .expanded()
+                .offset_x(offset)
+                .opacity(opacity)
+                .child(Outlet::<Route>::new()),
+        );
+        if back.is_some() {
+            frame = frame
+                .scale(1. - (1. - BACK_SCALE) * t)
+                .corner_radius(BACK_RADIUS * t)
+                .overflow(Overflow::Clip)
+                .background(c.surface);
+        }
         rect()
             .expanded()
-            .offset_x(offset)
-            .opacity(opacity)
-            .child(Outlet::<Route>::new())
+            .maybe(back.is_some(), |r| r.background(c.surface_container_high))
+            .child(frame)
     }
 }
 

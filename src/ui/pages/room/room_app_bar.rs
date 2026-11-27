@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -28,13 +29,13 @@ pub(super) fn room_app_bar(
     subtitle: Option<String>,
     with_actions: bool,
 ) -> TopAppBar {
-    let on_back: Option<Arc<dyn Fn()>> = if WIDE_MODE.load(Ordering::Relaxed) {
+    let on_back: Option<Rc<dyn Fn()>> = if WIDE_MODE.load(Ordering::Relaxed) {
         None
     } else {
-        Some(Arc::new(crate::app::navigation::go_back_or_home))
+        Some(Rc::new(crate::app::navigation::go_back_or_home))
     };
-    let push = |route: Route| -> Arc<dyn Fn()> {
-        Arc::new(move || crate::app::navigation::push(route.clone()))
+    let push = |route: Route| -> Rc<dyn Fn()> {
+        Rc::new(move || crate::app::navigation::push(route.clone()))
     };
     TopAppBar {
         title: TopAppBarTitle::Room {
@@ -169,7 +170,7 @@ impl RoomAppBar {
                 freya_icons::lucide::share_2(),
                 "Share",
                 Box::new(move || {
-                    message_ops::share(picked(&ids));
+                    message_ops::share(picked(&ids), ui.scope);
                     selection.set(None);
                 }),
             ));

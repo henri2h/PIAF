@@ -48,14 +48,23 @@ impl Component for NavBar {
         };
         // Sub-pages of a tab keep it selected.
         let in_space = matches!(current, Route::SpacePage { .. });
+        let in_feed = matches!(
+            current,
+            Route::ProfilePage { .. }
+                | Route::DiscoverPage
+                | Route::CreateProfilePage
+                | Route::EditProfilePage { .. }
+        );
         let tab = |route: Route,
                    label: &'static str,
                    icon: fn() -> bytes::Bytes,
                    sub: &[Route],
                    badge: usize| {
             let on_root = current == route;
-            let active =
-                on_root || sub.contains(&current) || (route == Route::SpacesPage && in_space);
+            let active = on_root
+                || sub.contains(&current)
+                || (route == Route::SpacesPage && in_space)
+                || (route == Route::FeedPage && in_feed);
             nav_tab(c, route, label, icon(), active, on_root, badge)
         };
 
@@ -73,6 +82,7 @@ impl Component for NavBar {
                 &[],
                 unread,
             ))
+            .child(tab(Route::FeedPage, "Feed", lucide::rss, &[], 0))
             .child(tab(
                 Route::SpacesPage,
                 "Spaces",

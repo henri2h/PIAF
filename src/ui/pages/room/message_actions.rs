@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use freya::prelude::*;
 use matrix_sdk::ruma::events::room::message::MessageType;
-use matrix_sdk_ui::timeline::TimelineItem;
+use matrix_sdk_ui::timeline::{MsgLikeKind, TimelineItem};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ui::components::{HoverableExt, ListItem, adaptive_sheet};
@@ -41,7 +41,20 @@ pub(super) fn message_actions(
 ) -> Option<Element> {
     let item: Arc<TimelineItem> = ui.action_popup.read().clone()?;
     let event = item.as_event()?;
-    let message = event.content().as_message()?.clone();
+    let message = event.content().as_message().cloned();
+    let poll = event.content().as_msglike().and_then(|m| match &m.kind {
+        MsgLikeKind::Poll(poll) => Some(poll.results()),
+        _ => None,
+    });
+    if message.is_none() && poll.is_none() {
+        return None;
+    }
+    // What the sheet's header and a bookmark show.
+    let preview_text = match (&message, &poll) {
+        (Some(message), _) => reply_preview(message.msgtype()),
+        (None, Some(poll)) => format!("📊 {}", poll.question),
+        (None, None) => String::new(),
+    };
     let mut open = ui.action_popup;
     let event_id = event.event_id().map(|id| id.to_string());
     let is_me = my_user_id == Some(event.sender().as_str());
@@ -110,7 +123,7 @@ pub(super) fn message_actions(
 
     // ── Actions ─────────────────────────────────────────────────────────────
     let mut actions = vec![];
-    if let Some(reply_to) = reply_target(event, &message) {
+    if let Some(reply_to) = message.as_ref().and_then(|m| reply_target(event, m)) {
         actions.push(Action {
             icon: freya_icons::lucide::reply(),
             label: "Reply",
@@ -137,10 +150,10 @@ pub(super) fn message_actions(
             }),
         });
     }
-    let text = match message.msgtype() {
-        MessageType::Text(t) => Some(t.body.clone()),
-        MessageType::Notice(n) => Some(n.body.clone()),
-        MessageType::Emote(e) => Some(e.body.clone()),
+    let text = match message.as_ref().map(|m| m.msgtype()) {
+        Some(MessageType::Text(t)) => Some(t.body.clone()),
+        Some(MessageType::Notice(n)) => Some(n.body.clone()),
+        Some(MessageType::Emote(e)) => Some(e.body.clone()),
         _ => None,
     };
     if let Some(text) = text.clone() {
@@ -153,7 +166,7 @@ pub(super) fn message_actions(
             }),
         });
     }
-    {
+    if let Some(message) = &message {
         let mut forward = ui.forward;
         let msgtype = message.msgtype().clone();
         actions.push(Action {
@@ -164,7 +177,7 @@ pub(super) fn message_actions(
         });
     }
     #[cfg(target_os = "android")]
-    {
+    if let Some(message) = &message {
         let picked = super::message_ops::Picked {
             sender_id: event.sender().to_string(),
             sender: sender_name(event),
@@ -174,12 +187,28 @@ pub(super) fn message_actions(
             icon: freya_icons::lucide::share_2(),
             label: "Share",
             destructive: false,
-            run: Box::new(move || super::message_ops::share(vec![picked.clone()])),
+            run: Box::new(move || super::message_ops::share(vec![picked.clone()], ui.scope)),
+        });
+    }
+    if matches!(
+        message.as_ref().map(|m| m.msgtype()),
+        Some(MessageType::Image(_) | MessageType::Video(_))
+    ) {
+        let room_id = room_id.to_string();
+        actions.push(Action {
+            icon: freya_icons::lucide::images(),
+            label: "All media",
+            destructive: false,
+            run: Box::new(move || {
+                crate::app::navigation::push(crate::Route::RoomMediaPage {
+                    room_id: room_id.clone(),
+                })
+            }),
         });
     }
     if is_me
         && let (Some(event_id), Some(MessageType::Text(t))) =
-            (event_id.clone(), Some(message.msgtype()))
+            (event_id.clone(), message.as_ref().map(|m| m.msgtype()))
     {
         let mut editing = ui.editing;
         let body = t.body.clone();
@@ -198,7 +227,7 @@ pub(super) fn message_actions(
     if let Some(event_id) = event_id.clone() {
         let mut bookmark_picker = ui.bookmark_picker;
         let (room_id, room_name) = (room_id.to_string(), room_name.to_string());
-        let (sender, preview) = (sender_name(event), reply_preview(message.msgtype()));
+        let (sender, preview) = (sender_name(event), preview_text.clone());
         actions.push(Action {
             icon: freya_icons::lucide::bookmark(),
             label: "Bookmark",
@@ -231,6 +260,24 @@ pub(super) fn message_actions(
             destructive: false,
             run: Box::new(move || {
                 super::message_ops::set_pinned(ui, room_id.clone(), event_id.clone(), !pinned)
+            }),
+        });
+    }
+    // The creator closes an open poll: results become final.
+    if is_me
+        && let (Some(poll_id), Some(poll)) = (event_id.clone(), &poll)
+        && poll.end_time.is_none()
+    {
+        let (tx, question) = (action_tx.clone(), poll.question.clone());
+        actions.push(Action {
+            icon: freya_icons::lucide::circle_stop(),
+            label: "End poll",
+            destructive: false,
+            run: Box::new(move || {
+                let _ = tx.send(MsgAction::EndPoll {
+                    poll_id: poll_id.clone(),
+                    question: question.clone(),
+                });
             }),
         });
     }
@@ -293,10 +340,36 @@ pub(super) fn message_actions(
         .into_element()
     });
 
+    // The pressed message, as the sheet hides it.
+    let sender = sender_name(event);
+    let preview = rect()
+        .vertical()
+        .width(Size::fill())
+        .spacing(2.)
+        .padding(Gaps::new(0., 20., 8., 20.))
+        .child(
+            label()
+                .text(sender)
+                .font_size(13.)
+                .font_weight(FontWeight::MEDIUM)
+                .color(crate::utils::id_color(event.sender().as_str())),
+        )
+        .child(
+            label()
+                .width(Size::fill())
+                .text(preview_text.clone())
+                .max_lines(2)
+                .text_overflow(TextOverflow::Ellipsis)
+                .font_size(14.)
+                .color(c.on_surface_variant),
+        );
+
     Some(adaptive_sheet(
         c,
         None,
         move || open.set(None),
-        std::iter::once(emoji_row.into_element()).chain(rows.map(IntoElement::into_element)),
+        [preview.into_element(), emoji_row.into_element()]
+            .into_iter()
+            .chain(rows.map(IntoElement::into_element)),
     ))
 }

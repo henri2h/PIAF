@@ -77,10 +77,10 @@ pub async fn on_session_expired() {
 /// opens the next account, if any.
 pub async fn logout() {
     crate::utils::sync::stop().await;
-    if let Some(client) = CLIENT.get() {
-        if let Err(e) = client.logout().await {
-            tracing::warn!("logout request failed, signing out locally: {e}");
-        }
+    if let Some(client) = CLIENT.get()
+        && let Err(e) = client.logout().await
+    {
+        tracing::warn!("logout request failed, signing out locally: {e}");
     }
     if let Some((id, _)) = ACCOUNT.get() {
         crate::utils::accounts::remove(id).await;
@@ -570,13 +570,13 @@ async fn new_client(
     match client_build {
         Ok(client) => {
             let homeserver = client.homeserver().to_string();
-            return Ok((
+            Ok((
                 client,
                 ClientSession {
                     homeserver,
                     ..session
                 },
-            ));
+            ))
         }
         Err(error) => match &error {
             matrix_sdk::ClientBuildError::AutoDiscovery(_)
@@ -590,7 +590,7 @@ async fn new_client(
             _ => {
                 // Forward other errors, it's unlikely we can retry with a different outcome.
                 tracing::error!("homeserver error: {error}");
-                return Err(error.into());
+                Err(error.into())
             }
         },
     }

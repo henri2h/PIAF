@@ -30,13 +30,28 @@ pub(super) fn pick_into(
     );
 }
 
-/// Android: Photos & videos / Camera / File.
+/// Android: Photos & videos / Camera / File, and Poll.
 pub(super) fn attach_sheet(
     mut open: State<bool>,
     pending: State<Option<PendingAttachment>>,
+    mut poll_open: State<bool>,
     scope: ScopeId,
     c: AppColors,
 ) -> Element {
+    let leading = |icon: Bytes| {
+        rect()
+            .width(Size::px(40.))
+            .height(Size::px(40.))
+            .corner_radius(20.)
+            .center()
+            .background(c.primary_container)
+            .child(
+                SvgViewer::new(icon)
+                    .width(Size::px(20.))
+                    .height(Size::px(20.))
+                    .color(c.on_primary_container),
+            )
+    };
     let option = |icon: Bytes, text: &'static str, source: AttachSource| {
         ListItem::new(text)
             .leading(
@@ -75,6 +90,14 @@ pub(super) fn attach_sheet(
             "File",
             AttachSource::File,
         ))
+        .child(
+            ListItem::new("Poll")
+                .leading(leading(freya_icons::lucide::chart_bar()))
+                .on_press(move |_| {
+                    open.set(false);
+                    poll_open.set(true);
+                }),
+        )
         .into_element()
 }
 

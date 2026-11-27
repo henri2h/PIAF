@@ -6,6 +6,7 @@ mod height;
 mod ime;
 mod keys;
 mod mentions;
+mod poll_form;
 mod preview;
 mod send;
 mod voice;
@@ -35,6 +36,7 @@ use draft::{use_draft, use_typing_notice};
 use height::{ComposerHeight, V_PAD, use_composer_height};
 use keys::Keys;
 use mentions::{suggestion_list, use_mentions};
+use poll_form::PollForm;
 use preview::{AttachmentPreview, PendingAttachment};
 use send::Sender;
 use voice::{RecordingBar, mic_button, use_voice_recorder};
@@ -48,6 +50,8 @@ pub struct ComposeBar {
     /// get the relation here).
     pub thread_root: Option<String>,
     pub action_tx: Arc<UnboundedSender<MsgAction>>,
+    /// Shown while empty ("Message"; "Write a post" on a profile).
+    pub placeholder: &'static str,
 }
 
 impl PartialEq for ComposeBar {
@@ -55,6 +59,7 @@ impl PartialEq for ComposeBar {
         Arc::ptr_eq(&self.action_tx, &other.action_tx)
             && self.room_id == other.room_id
             && self.thread_root == other.thread_root
+            && self.placeholder == other.placeholder
     }
 }
 
@@ -74,6 +79,7 @@ impl Component for ComposeBar {
         let ui = use_room_ui_ctx();
         let (mut editing, mut reply_to) = (ui.editing, ui.reply_to);
         let action_tx = self.action_tx.clone();
+        let poll_tx = self.action_tx.clone();
         let room_id = self.room_id.clone();
         let thread_root = self.thread_root.clone();
         let draft_key = drafts::key(&room_id, thread_root.as_deref());
@@ -93,6 +99,8 @@ impl Component for ComposeBar {
         let recorder = use_voice_recorder();
         // Android: the attach sheet (gallery, camera, file).
         let mut attach_sheet_open = use_state(|| false);
+        // The poll form (from the attach sheet, or its own button on desktop).
+        let mut poll_open = use_state(|| false);
 
         let draft_gen = use_draft(editable, &draft_key, editing);
 
@@ -238,7 +246,7 @@ impl Component for ComposeBar {
         } else if is_replying {
             "Reply"
         } else {
-            "Message"
+            self.placeholder
         };
 
         let text_area = rect()
@@ -305,9 +313,17 @@ impl Component for ComposeBar {
             .width(Size::fill())
             .background(c.surface)
             // Slots and keys: what comes and goes must not remount the text field.
-            .child(slot(
-                attach_sheet_open().then(|| attach_sheet(attach_sheet_open, pending, scope, c)),
-            ))
+            .child(slot(attach_sheet_open().then(|| {
+                attach_sheet(attach_sheet_open, pending, poll_open, scope, c)
+            })))
+            .child(slot(poll_open().then(|| {
+                PollForm {
+                    open: poll_open,
+                    action_tx: poll_tx.clone(),
+                    timeline_scroll: ui.scroll,
+                }
+                .into_element()
+            })))
             .child(slot(pending.read().is_some().then(|| {
                 AttachmentPreview {
                     room_id: room_id.clone(),
@@ -360,6 +376,17 @@ impl Component for ComposeBar {
                                         .tooltip("Attach")
                                         .size(48., 22.),
                                     )
+                                    // Desktop: attach opens the file dialog, so
+                                    // polls get their own button.
+                                    .maybe_child((!cfg!(target_os = "android")).then(|| {
+                                        IconButton::new(
+                                            freya_icons::lucide::chart_bar(),
+                                            c.on_surface_variant,
+                                            move |_| poll_open.set(true),
+                                        )
+                                        .tooltip("Create a poll")
+                                        .size(40., 20.)
+                                    }))
                                     .child(text_area)
                                     .maybe_child(hold.map(|hold| RecordingBar { hold, c })),
                             ),

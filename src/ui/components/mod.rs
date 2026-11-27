@@ -16,6 +16,7 @@ mod members_avatar;
 mod message_ref;
 mod person_row;
 mod picked_users;
+mod primary_button;
 mod room_avatar;
 mod search_box;
 mod search_field;
@@ -25,6 +26,7 @@ mod slot;
 mod snackbar;
 #[cfg(any(target_os = "android", test))]
 mod swipe;
+mod text_box;
 mod user_popup;
 mod verification_sheet;
 
@@ -41,10 +43,11 @@ pub use hoverable::{Hoverable, HoverableExt};
 pub use icon_button::IconButton;
 pub use list_item::ListItem;
 pub use media_thumbnail::MediaThumbnail;
-pub use media_viewer::{MediaViewer, MediaViewerItem, ViewerSource};
+pub use media_viewer::{MediaViewer, MediaViewerItem, ViewerSource, viewer_overlay};
 pub use message_ref::{row_time, sender_in_room};
 pub use person_row::{PersonRow, badge};
 pub use picked_users::picked_users;
+pub use primary_button::{accept_decline, primary_button};
 pub use room_avatar::{room_avatar, room_avatar_of};
 pub use search_box::SearchBox;
 pub use search_field::{SearchField, search_app_bar};
@@ -54,5 +57,6 @@ pub use slot::slot;
 pub use snackbar::Snackbar;
 #[cfg(any(target_os = "android", test))]
 pub use swipe::{Swipe, SwipeBounds, use_swipe};
+pub use text_box::TextBox;
 pub use user_popup::{UserPopupInfo, UserPopupOverlay};
 pub use verification_sheet::VerificationSheet;

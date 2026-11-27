@@ -8,7 +8,7 @@ use super::{list_footer, use_auto_load};
 use crate::ui::components::HoverableExt;
 use crate::utils::const_values::AppColors;
 use crate::utils::timeline_media::{FileKind, MediaContent, MediaEntry, MediaKind, SharedEntries};
-use crate::utils::{format_date_label, use_app_colors, use_remembered_scroll};
+use crate::utils::{use_app_colors, use_remembered_scroll};
 
 const ROW_H: f32 = 60.;
 
@@ -110,11 +110,7 @@ fn entry_row(entry: &MediaEntry, room_id: &str, c: AppColors) -> Element {
     };
     let subtitle = [
         Some(entry.sender_name.clone()),
-        Some(format!(
-            "{} {}",
-            format_date_label(&entry.date_key),
-            entry.timestamp
-        )),
+        Some(entry.timestamp.clone()),
         detail,
     ]
     .into_iter()

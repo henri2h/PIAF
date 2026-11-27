@@ -132,11 +132,13 @@ pub(super) fn use_viewer_nav(
 
     // The back gesture closes the viewer, not the page under it.
     let back = nav.clone();
-    crate::app::navigation::use_back_handler(move || {
+    crate::app::navigation::use_back_handler(move |pass| {
         if selected_key.peek().is_none() {
             return false;
         }
-        back.close();
+        if pass == crate::app::navigation::Back::Handle {
+            back.close();
+        }
         true
     });
 

@@ -2,7 +2,7 @@ use freya::prelude::*;
 use freya_icons::lucide;
 
 use super::sessions::{activity_label, session_icon, verified_badge};
-use super::text_box::TextBox;
+use crate::ui::components::TextBox;
 use crate::ui::components::{ListItem, adaptive_sheet};
 use crate::utils::recovery::{self, Session};
 use crate::utils::{on_tokio, use_app_colors};
@@ -103,7 +103,8 @@ impl Component for SessionSheet {
                         value: name,
                         placeholder: "Session name",
                         auto_focus: false,
-                        on_submit: EventHandler::new(move |_: String| save_submit()),
+                        icon: None,
+                        on_submit: Some(EventHandler::new(move |_: String| save_submit())),
                     }))
                     // Freya dims a disabled button by 10% only: Material's 38%
                     // so it reads as disabled until the name changes.

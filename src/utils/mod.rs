@@ -20,6 +20,7 @@ pub mod members;
 pub mod mentions;
 #[cfg(not(target_os = "android"))]
 pub mod notifications;
+pub mod polls;
 #[cfg(target_os = "android")]
 pub mod push;
 pub mod queries;
@@ -31,10 +32,12 @@ pub mod room_list;
 pub mod room_mailbox;
 pub mod room_preview;
 pub mod room_search;
+pub mod social;
 pub mod spaces;
 pub mod store;
 pub mod sync;
 pub mod time;
+pub mod timeline_diff;
 pub mod timeline_media;
 pub mod url_preview;
 pub mod users;
@@ -42,7 +45,8 @@ pub mod verification;
 pub mod worker;
 
 pub use hooks::{
-    bridge_watch, on_tokio, use_app_colors, use_remembered_scroll, use_watch, use_watch_tick,
+    bridge_watch, on_tokio, use_app_colors, use_load_near_end, use_remembered_scroll, use_watch,
+    use_watch_tick,
 };
 pub use time::{
     format_date_key, format_date_label, format_full_timestamp, format_ms, format_timestamp,
@@ -58,6 +62,13 @@ pub struct ReceivedReaction {
     pub sender_id: String,
     pub sender_display: String,
     pub timestamp_ms: u64,
+}
+
+/// A key unique for the run (`prefix-N`), for things picked or staged locally.
+pub fn unique_key(prefix: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{prefix}-{n}")
 }
 
 /// Now, in ms since the Unix epoch.

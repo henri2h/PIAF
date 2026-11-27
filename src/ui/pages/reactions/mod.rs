@@ -21,7 +21,6 @@ impl Component for ReactionsPage {
                 if let Some(client) = crate::utils::matrix::CLIENT.get().cloned() {
                     crate::utils::reactions::backfill(client).await;
                 }
-                ()
             });
             spawn(async move {
                 let _ = rx.await;

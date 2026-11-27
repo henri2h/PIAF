@@ -523,7 +523,10 @@ fn group_key(item: &TimelineItem) -> Option<(String, u64)> {
     // The kinds shown as bubbles.
     if !matches!(
         msg_like.kind,
-        MsgLikeKind::Message(_) | MsgLikeKind::Redacted | MsgLikeKind::UnableToDecrypt(_)
+        MsgLikeKind::Message(_)
+            | MsgLikeKind::Poll(_)
+            | MsgLikeKind::Redacted
+            | MsgLikeKind::UnableToDecrypt(_)
     ) {
         return None;
     }

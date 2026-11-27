@@ -125,9 +125,9 @@ pub(super) fn media_of(msgtype: &MessageType) -> Option<(MediaSource, String, St
 }
 
 /// Offers `items` to other apps: their files when they are all media, else
-/// their text. Run from a Freya `spawn` context (downloads the media first).
+/// their text. Media are downloaded first, by a task of `scope`.
 #[cfg(target_os = "android")]
-pub(super) fn share(items: Vec<Picked>) {
+pub(super) fn share(items: Vec<Picked>, scope: freya::prelude::ScopeId) {
     use freya_query::prelude::QueryCapability;
 
     use crate::utils::queries::{FetchMediaContent, media_source_key};
@@ -138,23 +138,26 @@ pub(super) fn share(items: Vec<Picked>) {
         tokio::task::spawn_blocking(move || crate::android::share::share_text(&text));
         return;
     }
-    freya::prelude::spawn(async move {
-        let mut files = Vec::new();
-        for (source, name, mime) in media {
-            match FetchMediaContent.run(&media_source_key(&source)).await {
-                Ok(bytes) => files.push((name, mime, bytes)),
-                Err(()) => tracing::warn!("share: a file could not be fetched"),
+    freya::prelude::spawn_in_scope(
+        async move {
+            let mut files = Vec::new();
+            for (source, name, mime) in media {
+                match FetchMediaContent.run(&media_source_key(&source)).await {
+                    Ok(bytes) => files.push((name, mime, bytes)),
+                    Err(()) => tracing::warn!("share: a file could not be fetched"),
+                }
             }
-        }
-        tokio::task::spawn_blocking(move || match files.len() {
-            0 => {}
-            1 => {
-                let (name, mime, bytes) = files.remove(0);
-                crate::android::share::share_file(&name, &mime, &bytes);
-            }
-            _ => crate::android::share::share_files(files),
-        });
-    });
+            tokio::task::spawn_blocking(move || match files.len() {
+                0 => {}
+                1 => {
+                    let (name, mime, bytes) = files.remove(0);
+                    crate::android::share::share_file(&name, &mime, &bytes);
+                }
+                _ => crate::android::share::share_files(files),
+            });
+        },
+        scope,
+    );
 }
 
 /// Sends `messages` to `room_id`, in order, without their relations (reply,
@@ -178,13 +181,16 @@ pub(super) fn forward(
     messages: Vec<MessageType>,
 ) {
     let mut notice = ui.notice;
-    freya::prelude::spawn(async move {
-        let sent = on_tokio(async move { send_all(&room_id, messages).await }).await;
-        notice.set(Some(match sent {
-            Some(Ok(())) => format!("Forwarded to {room_name}"),
-            _ => "Could not forward the message".to_string(),
-        }));
-    });
+    freya::prelude::spawn_in_scope(
+        async move {
+            let sent = on_tokio(async move { send_all(&room_id, messages).await }).await;
+            notice.set(Some(match sent {
+                Some(Ok(())) => format!("Forwarded to {room_name}"),
+                _ => "Could not forward the message".to_string(),
+            }));
+        },
+        ui.scope,
+    );
 }
 
 /// Whether `event_id` is pinned in `room_id`.
@@ -197,27 +203,30 @@ pub(super) fn is_pinned(room_id: &str, event_id: &str) -> bool {
 /// Pins or unpins `event_id`.
 pub(super) fn set_pinned(ui: RoomUiCtx, room_id: String, event_id: String, pin: bool) {
     let mut notice = ui.notice;
-    freya::prelude::spawn(async move {
-        let done = on_tokio(async move {
-            let room = crate::utils::matrix::get_room(&room_id)?;
-            let event_id = matrix_sdk::ruma::OwnedEventId::try_from(event_id).ok()?;
-            let result = if pin {
-                room.pin_event(&event_id).await
-            } else {
-                room.unpin_event(&event_id).await
-            };
-            result
-                .inspect_err(|e| tracing::warn!("pin change failed: {e}"))
-                .ok()
-        })
-        .await
-        .flatten();
-        notice.set(Some(match (done, pin) {
-            (Some(_), true) => "Message pinned".to_string(),
-            (Some(_), false) => "Message unpinned".to_string(),
-            (None, _) => "Could not change the pinned messages".to_string(),
-        }));
-    });
+    freya::prelude::spawn_in_scope(
+        async move {
+            let done = on_tokio(async move {
+                let room = crate::utils::matrix::get_room(&room_id)?;
+                let event_id = matrix_sdk::ruma::OwnedEventId::try_from(event_id).ok()?;
+                let result = if pin {
+                    room.pin_event(&event_id).await
+                } else {
+                    room.unpin_event(&event_id).await
+                };
+                result
+                    .inspect_err(|e| tracing::warn!("pin change failed: {e}"))
+                    .ok()
+            })
+            .await
+            .flatten();
+            notice.set(Some(match (done, pin) {
+                (Some(_), true) => "Message pinned".to_string(),
+                (Some(_), false) => "Message unpinned".to_string(),
+                (None, _) => "Could not change the pinned messages".to_string(),
+            }));
+        },
+        ui.scope,
+    );
 }
 
 #[cfg(test)]

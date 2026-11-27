@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::app::navigation::{go_back_or_home, use_back_handler};
+use crate::app::navigation::{Back, go_back_or_home, use_back_handler};
 use freya::prelude::*;
 
 use crate::ui::components::{
@@ -122,10 +122,10 @@ impl Component for RoomMediaPage {
         let ctx = use_provide_gallery_ctx(&self.room_id, media, grid_scroll);
         let mut confirm_delete = use_state(|| false);
         let action: State<Option<SelectionAction>> = use_state(|| None);
-        use_back_handler(move || {
+        use_back_handler(move |back| {
             let mut selection = ctx.selection;
             let selecting = !selection.peek().is_empty();
-            if selecting {
+            if selecting && back == Back::Handle {
                 selection.write().clear();
             }
             selecting
@@ -379,19 +379,18 @@ fn use_auto_load(
     viewport: State<Size2D>,
     content_height: impl Fn() -> f32 + 'static,
 ) {
-    use_side_effect(move || {
-        if *media.paginating.read() || *media.loading.read() {
-            return;
-        }
-        let viewport = viewport.read().height;
-        if media.history(kind) != HistoryState::More || viewport <= 0. {
-            return;
-        }
-        let (_, y) = Into::<(i32, i32)>::into(scroll);
-        if -y as f32 + viewport >= content_height() - LOAD_AHEAD {
-            media.load_more(kind);
-        }
-    });
+    crate::utils::use_load_near_end(
+        scroll,
+        move || viewport.read().height,
+        content_height,
+        LOAD_AHEAD,
+        move || {
+            !*media.paginating.read()
+                && !*media.loading.read()
+                && media.history(kind) == HistoryState::More
+        },
+        move || media.load_more(kind),
+    );
 }
 
 fn selected_entries(ctx: GalleryCtx) -> Vec<Arc<MediaEntry>> {
@@ -419,7 +418,6 @@ fn track_modifiers(ctx: GalleryCtx, e: &KeyboardEventData) {
 }
 
 /// The bar while images are selected: their count, and what to do with them.
-#[allow(clippy::arc_with_non_send_sync)] // `TopAppBar` holds its handlers in an `Arc`.
 fn selection_bar(
     ctx: GalleryCtx,
     count: usize,
@@ -429,7 +427,7 @@ fn selection_bar(
 ) -> TopAppBar {
     let mut bar = TopAppBar::new("");
     bar.title = TopAppBarTitle::Text(format!("{count} selected"));
-    bar.on_back = Some(Arc::new(move || {
+    bar.on_back = Some(std::rc::Rc::new(move || {
         let mut selection = ctx.selection;
         selection.write().clear();
     }));

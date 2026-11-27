@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use eyeball_im::VectorDiff;
 use futures::StreamExt;
 use matrix_sdk::room::Receipts;
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
@@ -62,6 +61,23 @@ pub(super) enum MsgAction {
     Reply {
         reply_event_id: String,
         draft: Draft,
+    },
+    /// Votes `answers` (ids) in the poll `poll_id`; empty withdraws the vote.
+    Vote {
+        poll_id: String,
+        answers: Vec<String>,
+    },
+    /// Closes the poll `poll_id` (its creator).
+    EndPoll {
+        poll_id: String,
+        question: String,
+    },
+    /// Starts a poll (lands in the thread on a thread's timeline).
+    SendPoll {
+        question: String,
+        answers: Vec<String>,
+        multiple: bool,
+        undisclosed: bool,
     },
     /// The room is on screen at its latest message.
     MarkRead,
@@ -278,7 +294,7 @@ async fn run(room_id: String, mode: TimelineMode, mut io: TaskIo) {
             diffs = stream.next() => {
                 let Some(diffs) = diffs else { break; };
                 tracing::debug!(target: crate::logging::PERF, diffs = diffs.len(), items = tl_items.len(), "timeline update");
-                for diff in diffs { apply_diff(&mut tl_items, diff); }
+                for diff in diffs { crate::utils::timeline_diff::apply_diff(&mut tl_items, diff); }
                 replies.fetch_missing(&timeline, &tl_items);
                 threads.fetch_missing(&timeline, &tl_items, &io.thread_latest);
                 let _ = io.updates.send(tl_items.clone());
@@ -468,6 +484,38 @@ async fn run_action(
             stop_typing(room);
             notify_sync();
         }
+        MsgAction::Vote { poll_id, answers } => {
+            use matrix_sdk::ruma::events::poll::unstable_response::UnstablePollResponseEventContent;
+            let eid = event_id(&poll_id).ok_or("Couldn't send your vote")?;
+            timeline
+                .send(UnstablePollResponseEventContent::new(answers, eid).into())
+                .await
+                .map_err(|_| "Couldn't send your vote")?;
+        }
+        MsgAction::EndPoll { poll_id, question } => {
+            use matrix_sdk::ruma::events::poll::unstable_end::UnstablePollEndEventContent;
+            let eid = event_id(&poll_id).ok_or("Couldn't end the poll")?;
+            let text = format!("The poll has ended: {question}");
+            timeline
+                .send(UnstablePollEndEventContent::new(text, eid).into())
+                .await
+                .map_err(|_| "Couldn't end the poll")?;
+        }
+        MsgAction::SendPoll {
+            question,
+            answers,
+            multiple,
+            undisclosed,
+        } => {
+            use matrix_sdk::ruma::events::poll::unstable_start::UnstablePollStartEventContent;
+            let poll = crate::utils::polls::new_poll(&question, &answers, multiple, undisclosed)
+                .ok_or("A poll needs a question and two answers")?;
+            timeline
+                .send(UnstablePollStartEventContent::New(poll).into())
+                .await
+                .map_err(|_| "Couldn't send the poll")?;
+            notify_sync();
+        }
         MsgAction::Edit {
             event_id: eid,
             draft,
@@ -543,37 +591,4 @@ fn stop_typing(room: &matrix_sdk::Room) {
 
 fn notify_sync() {
     let _ = crate::SYNC_TX.get().expect("not initialized").send(());
-}
-
-pub(super) fn apply_diff(items: &mut Vec<Arc<TimelineItem>>, diff: VectorDiff<Arc<TimelineItem>>) {
-    match diff {
-        VectorDiff::Append { values } => items.extend(values),
-        VectorDiff::Clear => items.clear(),
-        VectorDiff::PushFront { value } => items.insert(0, value),
-        VectorDiff::PushBack { value } => items.push(value),
-        VectorDiff::PopFront => {
-            if !items.is_empty() {
-                items.remove(0);
-            }
-        }
-        VectorDiff::PopBack => {
-            items.pop();
-        }
-        VectorDiff::Insert { index, value } => items.insert(index, value),
-        VectorDiff::Set { index, value } => {
-            if index < items.len() {
-                items[index] = value;
-            }
-        }
-        VectorDiff::Remove { index } => {
-            if index < items.len() {
-                items.remove(index);
-            }
-        }
-        VectorDiff::Truncate { length } => items.truncate(length),
-        VectorDiff::Reset { values } => {
-            items.clear();
-            items.extend(values);
-        }
-    }
 }

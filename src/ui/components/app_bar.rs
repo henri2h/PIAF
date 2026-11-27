@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::rc::Rc;
 
 use freya::prelude::*;
 
@@ -30,7 +30,7 @@ pub enum TopAppBarTitle {
         /// A line under the name ("12 members", "Ann is typing…").
         subtitle: Option<String>,
         /// Tapping the avatar and name (opens the room's info).
-        on_press: Option<Arc<dyn Fn()>>,
+        on_press: Option<Rc<dyn Fn()>>,
     },
 }
 
@@ -63,10 +63,7 @@ impl PartialEq for TopAppBarTitle {
 
 pub enum TopAppBarAction {
     /// Standard icon button (SVG bytes + callback).
-    IconButton {
-        icon: Bytes,
-        on_press: Arc<dyn Fn()>,
-    },
+    IconButton { icon: Bytes, on_press: Rc<dyn Fn()> },
 }
 
 impl Clone for TopAppBarAction {
@@ -74,7 +71,7 @@ impl Clone for TopAppBarAction {
         match self {
             Self::IconButton { icon, on_press } => Self::IconButton {
                 icon: icon.clone(),
-                on_press: Arc::clone(on_press),
+                on_press: Rc::clone(on_press),
             },
         }
     }
@@ -111,7 +108,7 @@ pub fn use_app_bar_tint(scroll: ScrollController) {
 pub struct TopAppBar {
     pub title: TopAppBarTitle,
     /// If `Some`, a leading back-arrow button is shown.
-    pub on_back: Option<Arc<dyn Fn()>>,
+    pub on_back: Option<Rc<dyn Fn()>>,
     /// Trailing action buttons, rendered right-to-left (first = rightmost).
     pub actions: Vec<TopAppBarAction>,
 }
@@ -123,7 +120,7 @@ impl TopAppBar {
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: TopAppBarTitle::Text(title.into()),
-            on_back: Some(Arc::new(crate::app::navigation::go_back_or_home)),
+            on_back: Some(Rc::new(crate::app::navigation::go_back_or_home)),
             actions: vec![],
         }
     }
@@ -131,7 +128,7 @@ impl TopAppBar {
     pub fn action(mut self, icon: Bytes, on_press: impl Fn() + 'static) -> Self {
         self.actions.push(TopAppBarAction::IconButton {
             icon,
-            on_press: Arc::new(on_press),
+            on_press: Rc::new(on_press),
         });
         self
     }

@@ -62,6 +62,27 @@ impl Component for UserPopupOverlay {
             });
         });
 
+        // Their social profile (MSC4501), from their Matrix profile.
+        let profile_room: State<Option<String>> = use_state(|| None);
+        use_side_effect_with_deps(&user_id_key, move |user_id| {
+            let mut profile_room = profile_room;
+            profile_room.set(None);
+            let Ok(user_id) = matrix_sdk::ruma::UserId::parse(user_id.as_str()) else {
+                return;
+            };
+            spawn(async move {
+                let found = on_tokio(async move {
+                    let (room_id, via) =
+                        crate::utils::social::profile::profile_room_of(&user_id).await?;
+                    crate::utils::social::follow::remember_via(room_id.as_str(), via);
+                    Some(room_id.to_string())
+                })
+                .await
+                .flatten();
+                profile_room.set(found);
+            });
+        });
+
         let Some(info) = info_opt else {
             return rect().into_element();
         };
@@ -177,6 +198,19 @@ impl Component for UserPopupOverlay {
                     .spacing(16.)
                     .child(header)
                     .child(dm_button)
+                    .maybe_child(profile_room.read().clone().map(|room_id| {
+                        crate::ui::components::dialog_button(
+                            "View profile",
+                            None,
+                            c.primary,
+                            EventHandler::new(move |_| {
+                                open.set(None);
+                                crate::app::navigation::push(crate::Route::ProfilePage {
+                                    room_id: room_id.clone(),
+                                });
+                            }),
+                        )
+                    }))
                     .maybe_child((*verified.read() == Some(false)).then(|| {
                         let user_id = info.user_id.clone();
                         verify_button(c, move || {

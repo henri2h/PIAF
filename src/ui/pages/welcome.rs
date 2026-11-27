@@ -28,7 +28,7 @@ impl Component for WelcomePage {
             spawn(async move {
                 // Already logged in (restore was instant)
                 if CLIENT.get().is_some() {
-                    let _ = RouterContext::get().push(Route::HomePage);
+                    RouterContext::get().push(Route::HomePage);
                     return;
                 }
                 // Wait for restore to finish. Use a tokio task to run
@@ -38,7 +38,7 @@ impl Component for WelcomePage {
                     let mut rx = rx.clone();
                     // Second check covers the race between the first check and clone
                     if CLIENT.get().is_some() {
-                        let _ = RouterContext::get().push(Route::HomePage);
+                        RouterContext::get().push(Route::HomePage);
                         return;
                     }
                     // `changed()` must be awaited on tokio, not on Freya's executor.
@@ -48,7 +48,7 @@ impl Component for WelcomePage {
                     .await;
                 }
                 if CLIENT.get().is_some() {
-                    let _ = RouterContext::get().push(Route::HomePage);
+                    RouterContext::get().push(Route::HomePage);
                 } else {
                     *loading.write() = false;
                 }

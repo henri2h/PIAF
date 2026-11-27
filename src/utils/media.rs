@@ -241,8 +241,7 @@ fn stop_opening(key: &str) {
 /// Whether the media of `media_source_key` is being fetched for opening.
 pub fn use_opening(key: &str) -> bool {
     let set = crate::utils::use_watch(&opening_tx().subscribe());
-    let opening = set.read().contains(key);
-    opening
+    set.read().contains(key)
 }
 
 /// Plays a video: streamed by the in-app player on Android

@@ -27,7 +27,9 @@ impl Component for NewGroup {
             suggestions,
             ..
         } = user_search;
+        // Bumped when the draft's invitees change; read below so it re-renders.
         let mut invitees_tick: State<u32> = use_state(|| 0u32);
+        let _ = *invitees_tick.read();
 
         // Start from an empty invitee list.
         use_hook(|| {
@@ -104,9 +106,25 @@ impl Component for NewGroup {
                             ),
                     );
                 }
+                let mut rows = rect().vertical().width(Size::fill());
                 for user in display_list {
                     let added = invitee_ids.contains(&user.user_id);
                     let key = user.user_id.clone();
+                    // A tap anywhere on the row adds or removes the person.
+                    let toggle = {
+                        let user = user.clone();
+                        move || {
+                            if let Ok(mut draft) = GROUP_DRAFT.lock() {
+                                if draft.invitees.iter().any(|u| u.user_id == user.user_id) {
+                                    draft.invitees.retain(|u| u.user_id != user.user_id);
+                                } else {
+                                    draft.invitees.push(user.clone());
+                                }
+                            }
+                            let mut tick = invitees_tick;
+                            *tick.write() += 1;
+                        }
+                    };
                     let trailing = if added {
                         SvgViewer::new(freya_icons::lucide::check())
                             .color(c.primary)
@@ -114,28 +132,29 @@ impl Component for NewGroup {
                             .height(Size::px(20.))
                             .into_element()
                     } else {
-                        let user = user.clone();
-                        IconButton::new(freya_icons::lucide::plus(), c.primary, move |_| {
-                            if let Ok(mut draft) = GROUP_DRAFT.lock()
-                                && !draft.invitees.iter().any(|u| u.user_id == user.user_id)
-                            {
-                                draft.invitees.push(user.clone());
-                            }
-                            *invitees_tick.write() += 1;
-                        })
-                        .tooltip("Add")
-                        .size(32., 18.)
-                        .background(c.surface_container)
-                        .into_element()
+                        let toggle = toggle.clone();
+                        IconButton::new(freya_icons::lucide::plus(), c.primary, move |_| toggle())
+                            .tooltip("Add")
+                            .size(32., 18.)
+                            .background(c.surface_container)
+                            .into_element()
                     };
-                    list = list.child(
+                    rows = rows.child(
                         rect().key(key).width(Size::fill()).child(
                             PersonRow::new(&user.user_id, &user.display_name, user.avatar.clone())
-                                .trailing(trailing),
+                                .trailing(trailing)
+                                .on_press(move |_| toggle()),
                         ),
                     );
                 }
-                list.into_element()
+                list.child(
+                    ScrollView::new()
+                        .width(Size::fill())
+                        .height(Size::flex(1.))
+                        .child(rows),
+                )
+                .content(Content::Flex)
+                .into_element()
             })
             // Next button
             .child(

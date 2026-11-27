@@ -91,8 +91,9 @@ pub fn build(entries: &[Entry]) -> Vec<Space> {
         .collect()
 }
 
-static SPACES: LazyLock<(watch::Sender<Vec<Space>>, watch::Receiver<Vec<Space>>)> =
-    LazyLock::new(|| watch::channel(vec![]));
+type Channel<T> = (watch::Sender<T>, watch::Receiver<T>);
+
+static SPACES: LazyLock<Channel<Vec<Space>>> = LazyLock::new(|| watch::channel(vec![]));
 
 pub fn receiver() -> &'static watch::Receiver<Vec<Space>> {
     &SPACES.1

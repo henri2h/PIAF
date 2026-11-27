@@ -1,5 +1,6 @@
 use freya::prelude::*;
 
+use crate::app::theme::ThemeChoice;
 use crate::ui::components::{Chip, TopAppBar};
 use crate::utils::use_app_colors;
 
@@ -10,7 +11,7 @@ impl Component for SettingsAppearance {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
         let theme = use_theme();
-        let is_dark = theme.read().name == "dark";
+        let current = ThemeChoice::of(&theme.read());
         let previews = use_state(crate::utils::url_preview::enabled);
         use_side_effect(move || crate::utils::url_preview::set_enabled(*previews.read()));
 
@@ -26,7 +27,7 @@ impl Component for SettingsAppearance {
                     .width(Size::fill())
                     .padding(Gaps::new(8., 0., 8., 0.))
                     .child(super::section_label("Theme", c))
-                    .child(theme_selector(is_dark, theme))
+                    .child(theme_selector(current, theme))
                     .child(super::section_label("Messages", c))
                     .child(
                         rect()
@@ -48,17 +49,16 @@ impl Component for SettingsAppearance {
     }
 }
 
-fn theme_selector(is_dark: bool, theme: State<Theme>) -> Element {
-    const OPTIONS: [(bool, &str); 2] = [(false, "Light"), (true, "Dark")];
+fn theme_selector(current: ThemeChoice, theme: State<Theme>) -> Element {
     rect()
         .horizontal()
         .width(Size::fill())
         .content(Content::flex())
         .padding(Gaps::new(8., 16., 12., 16.))
         .spacing(8.)
-        .children(OPTIONS.into_iter().map(|(dark, name)| {
-            Chip::new(name, dark == is_dark, move |_| {
-                crate::app::theme::set_dark(theme, dark);
+        .children(ThemeChoice::ALL.into_iter().map(|choice| {
+            Chip::new(choice.label(), choice == current, move |_| {
+                crate::app::theme::set_theme(theme, choice);
             })
             .width(Size::flex(1.))
             .height(32.)

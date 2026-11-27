@@ -1,7 +1,7 @@
 use freya::prelude::*;
 
 use super::use_room_timeline::RoomTimeline;
-use crate::ui::components::{MediaViewer, MediaViewerItem};
+use crate::ui::components::{MediaViewer, MediaViewerItem, viewer_overlay};
 use crate::utils::timeline_media;
 
 use super::VIEWER_LAYER;
@@ -28,18 +28,15 @@ impl Component for ViewerHost {
             MediaViewerItem::from_entries(entries)
         });
         let handle = self.timeline.clone();
-        rect()
-            .position(Position::new_absolute().top(0.).left(0.))
-            .layer(VIEWER_LAYER)
-            // Not `expanded()`: that is the space the siblings leave, none here.
-            .width(Size::percent(100.))
-            .height(Size::percent(100.))
-            .child(MediaViewer {
+        viewer_overlay(
+            MediaViewer {
                 items: items.read().clone(),
                 selected_key: self.selected_key,
                 // Through `request_page`: skips while a page runs or at the start.
                 on_load_more: Some(std::rc::Rc::new(move || handle.request_page())),
                 on_show_in_chat: None,
-            })
+            },
+            VIEWER_LAYER,
+        )
     }
 }

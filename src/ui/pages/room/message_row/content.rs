@@ -1,6 +1,5 @@
 use freya::prelude::*;
 use matrix_sdk::ruma::events::room::{MediaSource, message::MessageType};
-use matrix_sdk_ui::timeline::Message;
 
 use crate::ui::components::{HoverableExt, MediaThumbnail, ViewerSource};
 use crate::utils::const_values::AppColors;
@@ -15,7 +14,7 @@ use super::opening::OpeningIcon;
 use super::video_frame::VideoFrame;
 use crate::utils::url_preview;
 
-const MEDIA_W: f32 = 240.;
+pub(super) const MEDIA_W: f32 = 240.;
 const MEDIA_H: f32 = 180.;
 /// Height range of an image in the timeline (very tall or wide ones are cropped).
 const MEDIA_MIN_H: f32 = 120.;
@@ -23,13 +22,20 @@ const MEDIA_MAX_H: f32 = 320.;
 
 /// Frame of an image in the timeline: full width, height from its aspect
 /// ratio (when known), within [`MEDIA_MIN_H`]..[`MEDIA_MAX_H`].
+#[cfg(test)]
 pub(super) fn media_size(width: Option<u64>, height: Option<u64>) -> (f32, f32) {
+    media_size_in(MEDIA_W, width, height)
+}
+
+/// [`media_size`] for a frame `frame_w` wide (a feed card's, not a bubble's).
+pub(super) fn media_size_in(frame_w: f32, width: Option<u64>, height: Option<u64>) -> (f32, f32) {
+    let scale = frame_w / MEDIA_W;
     match (width, height) {
         (Some(w), Some(h)) if w > 0 && h > 0 => (
-            MEDIA_W,
-            (MEDIA_W * h as f32 / w as f32).clamp(MEDIA_MIN_H, MEDIA_MAX_H),
+            frame_w,
+            (frame_w * h as f32 / w as f32).clamp(MEDIA_MIN_H * scale, MEDIA_MAX_H * scale),
         ),
-        _ => (MEDIA_W, MEDIA_H),
+        _ => (frame_w, MEDIA_H * scale),
     }
 }
 
@@ -44,10 +50,16 @@ pub(super) struct ContentCtx<'a> {
     pub is_me: bool,
     pub image_viewer: State<Option<String>>,
     pub guard: PressGuard,
+    /// Width of pictures and videos (wider in a feed card than a bubble).
+    pub media_w: f32,
 }
 
 /// Body of a message bubble; `None` for message types not shown.
-pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -> Option<Element> {
+pub(super) fn message_content(
+    msgtype: &MessageType,
+    cx: ContentCtx,
+    c: AppColors,
+) -> Option<Element> {
     let ContentCtx {
         room_id,
         item_key: key,
@@ -56,6 +68,7 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
         is_me,
         mut image_viewer,
         guard,
+        media_w,
     } = cx;
     let text_color = if is_me {
         c.bubble_me_text
@@ -64,7 +77,6 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
     };
     // On our own (primary) bubble the text colour, told apart by the underline.
     let link_color = if is_me { text_color } else { c.primary };
-    let msgtype = message.msgtype();
     // Without a bridge's forward notice: the row marks it.
     let body = forward_split(msgtype).1;
     let html = formatted_html(msgtype);
@@ -112,7 +124,8 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
         ),
         MessageType::Image(img) => {
             let open_key = key.clone();
-            let (w, h) = media_size(
+            let (w, h) = media_size_in(
+                media_w,
                 img.info.as_ref().and_then(|i| i.width).map(u64::from),
                 img.info.as_ref().and_then(|i| i.height).map(u64::from),
             );
@@ -207,14 +220,23 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
             )
         }
         MessageType::Video(v) => {
-            let duration = v
+            // The duration on the picture, else the size (bridges send neither
+            // a thumbnail nor a duration; a frame can't always be read).
+            let badge = v
                 .info
                 .as_ref()
                 .and_then(|i| i.duration)
-                .map(format_media_duration);
+                .map(format_media_duration)
+                .or_else(|| {
+                    v.info
+                        .as_ref()
+                        .and_then(|i| i.size)
+                        .map(|s| media::format_file_size(u64::from(s)))
+                });
             let thumbnail = v.info.as_ref().and_then(|i| i.thumbnail_source.clone());
             // The event's size: a portrait video gets a portrait frame.
-            let (w, h) = media_size(
+            let (w, h) = media_size_in(
+                media_w,
                 v.info.as_ref().and_then(|i| i.width).map(u64::from),
                 v.info.as_ref().and_then(|i| i.height).map(u64::from),
             );
@@ -246,7 +268,7 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
             );
             let name = media_name(body, v.filename.as_deref(), "Video");
             let video = match picture {
-                // The picture, a play mark and the duration over it.
+                // The picture, a play mark and the badge over it.
                 Some(picture) => {
                     let play_key = media::media_source_key(&v.source);
                     let (source, name, mime) = (v.source.clone(), name.clone(), mime.clone());
@@ -279,7 +301,7 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
                                         }),
                                 ),
                         )
-                        .maybe_child(duration.map(|d| {
+                        .maybe_child(badge.map(|d| {
                             rect()
                                 .position(Position::new_absolute().bottom(6.).left(6.))
                                 .layer(1)
@@ -293,7 +315,7 @@ pub(super) fn message_content(message: &Message, cx: ContentCtx, c: AppColors) -
                 None => file_attachment(
                     freya_icons::lucide::play(),
                     name,
-                    duration,
+                    badge,
                     &v.source,
                     mime,
                     is_me,
@@ -384,6 +406,7 @@ fn with_caption(body: Element, caption: Option<Element>) -> Element {
 
 /// A round icon, then the name over a detail (size or duration), one line
 /// each; downloads on press.
+#[allow(clippy::too_many_arguments)]
 fn file_attachment(
     icon: Bytes,
     name: String,
@@ -398,7 +421,12 @@ fn file_attachment(
     let source = source.clone();
     let open_name = name.clone();
     let (text, muted, icon_bg, icon_fg) = if is_me {
-        (c.bubble_me_text, c.timestamp_me, c.on_primary, c.primary)
+        (
+            c.bubble_me_text,
+            c.timestamp_me,
+            c.bubble_me_text,
+            c.bubble_me_bg,
+        )
     } else {
         (
             c.bubble_other_text,

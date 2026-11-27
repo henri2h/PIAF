@@ -45,11 +45,13 @@ impl Component for VerificationSheet {
             }
         });
         // Back closes the sheet (cancelling a flow still in progress).
-        crate::app::navigation::use_back_handler(move || {
+        crate::app::navigation::use_back_handler(move |back| {
             if flow.peek().is_none() {
                 return false;
             }
-            verification::answer(Answer::Dismiss);
+            if back == crate::app::navigation::Back::Handle {
+                verification::answer(Answer::Dismiss);
+            }
             true
         });
 

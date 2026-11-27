@@ -50,6 +50,9 @@ pub(super) struct RoomUiCtx {
     pub scroll: ScrollController,
     /// A thread's page: no thread summaries, no "Reply in thread".
     pub in_thread: bool,
+    /// The page's scope: tasks started from its menus and sheets run here,
+    /// as a task of the sheet would end when it closes.
+    pub scope: ScopeId,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -75,6 +78,7 @@ pub(super) fn use_provide_conversation_ctx(scroll: ScrollController, in_thread: 
         compose_focus: use_state(|| 0),
         scroll,
         in_thread,
+        scope: use_hook(current_scope_id),
     };
     use_provide_context(|| ctx);
     ctx

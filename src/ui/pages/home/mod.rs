@@ -159,6 +159,7 @@ impl Component for HomePage {
                         }),
                         scope,
                         position_key,
+                        trailing_space: FAB_CLEARANCE,
                     })
                     .child(CollapsingFilterBar {
                         hidden: chips_hidden,
@@ -189,6 +190,10 @@ impl Component for HomePage {
             .child(column)
     }
 }
+
+/// The new-chat button's height and margin: the list's last row scrolls
+/// clear of it.
+const FAB_CLEARANCE: f32 = 56. + 16. + 8.;
 
 /// Material floating action button, bottom right: start a new chat.
 /// `shown`: 0 (hidden below the edge) to 1 (in place).

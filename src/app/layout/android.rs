@@ -12,9 +12,36 @@ use crate::utils::use_app_colors;
 /// Android: single panel with bottom navigation bar; double back press to exit.
 impl Component for Layout {
     fn render(&self) -> impl IntoElement {
-        use_init_theme(|| effective_theme(crate::app::theme::load_is_dark()));
+        use_init_theme(|| effective_theme(crate::app::theme::load_choice()));
         let c = use_app_colors();
-        let mut back_pressed: State<bool> = use_state(|| false);
+        let back_pressed: State<bool> = use_state(|| false);
+        // The system back: a key event before Android 13, else the release of
+        // the (predictive) back gesture.
+        let go_back = move || {
+            let mut back_pressed = back_pressed;
+            if crate::app::navigation::handle_back() {
+                return;
+            }
+            let router = RouterContext::get();
+            if router.can_go_back() {
+                router.go_back();
+            } else if *back_pressed.peek() {
+                std::process::exit(0);
+            } else {
+                back_pressed.set(true);
+                spawn(async move {
+                    timer(std::time::Duration::from_secs(2)).await;
+                    back_pressed.set(false);
+                });
+            }
+        };
+        use_hook(move || {
+            crate::utils::bridge_watch(&crate::app::navigation::back_gesture(), move |gesture| {
+                if let crate::app::navigation::BackGesture::Released { .. } = gesture {
+                    go_back();
+                }
+            });
+        });
 
         let route = use_route::<Route>();
         // A tapped notification opens its room once the session is restored.
@@ -46,6 +73,12 @@ impl Component for Layout {
                     | Route::RoomInvite { .. }
                     | Route::PendingDm { .. }
                     | Route::PendingGroup
+                    | Route::NewChat
+                    | Route::ProfilePage { .. }
+                    | Route::CreateProfilePage
+                    | Route::EditProfilePage { .. }
+                    | Route::NewGroup
+                    | Route::NewGroupConfig
             );
         // Keep the content above the keyboard and the system navigation bar
         // (the tab bar pads itself for the latter).
@@ -69,27 +102,11 @@ impl Component for Layout {
             .child(ContextMenuViewer::new())
             .child(crate::ui::components::VerificationSheet)
             .on_global_key_down(move |e: Event<KeyboardEventData>| {
-                if e.key != Key::Named(NamedKey::BrowserBack) {
-                    return;
-                }
-                if crate::app::navigation::handle_back() {
-                    return;
-                }
-                let router = RouterContext::get();
-                if router.can_go_back() {
-                    router.go_back();
-                } else if *back_pressed.read() {
-                    std::process::exit(0);
-                } else {
-                    *back_pressed.write() = true;
-                    let rx = crate::utils::on_tokio::<(), _>(async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                        ()
-                    });
-                    spawn(async move {
-                        let _ = rx.await;
-                        *back_pressed.write() = false;
-                    });
+                if e.key == Key::Named(NamedKey::BrowserBack)
+                    && !crate::app::navigation::BACK_CALLBACK
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    go_back();
                 }
             })
             .child(

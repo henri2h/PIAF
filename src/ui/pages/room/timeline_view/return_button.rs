@@ -25,20 +25,18 @@ impl Component for ReturnButton {
         let _: (i32, i32) = scroll.into();
         let distance = scroll.distance_from_end();
         let viewport = *self.viewport_height.read();
-        let Some(target) = *return_to.read() else {
-            return rect().into_element();
-        };
+        let target = *return_to.read();
 
         // Scrolled back there by hand: nothing to return to.
-        let back = (distance - target).abs() < viewport / 3.;
+        let back = target.is_some_and(|target| (distance - target).abs() < viewport / 3.);
         use_side_effect_with_deps(&back, move |back| {
             if *back && return_to.peek().is_some() {
                 return_to.set(None);
             }
         });
-        if back {
+        let Some(target) = target.filter(|_| !back) else {
             return rect().into_element();
-        }
+        };
 
         // Above "Jump to latest" while it shows (past half a screen).
         let bottom = if distance > viewport / 2. {

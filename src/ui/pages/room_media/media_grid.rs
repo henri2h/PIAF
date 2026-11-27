@@ -549,9 +549,7 @@ mod tests {
             timestamp: "10:00".to_string(),
             date_key: date_key.to_string(),
             content: MediaContent::Image {
-                source: MediaSource::Plain(
-                    OwnedMxcUri::try_from("mxc://example.org/test").unwrap(),
-                ),
+                source: MediaSource::Plain(OwnedMxcUri::from("mxc://example.org/test")),
                 caption: None,
                 blurhash: None,
                 thumbnail_source: None,

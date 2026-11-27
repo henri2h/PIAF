@@ -94,6 +94,7 @@ impl Component for SpacePage {
                             self.space_id,
                             current.as_deref().unwrap_or("")
                         ),
+                        trailing_space: 0.,
                     }),
             )
             .into_element()

@@ -17,6 +17,10 @@ pub use notifications::SettingsNotifications;
 pub use profile::SettingsProfile;
 pub use security::SettingsSecurity;
 
+thread_local! {
+    static LAST_ENCRYPTION: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
 #[derive(PartialEq)]
 pub struct Settings {}
 
@@ -24,22 +28,25 @@ impl Component for Settings {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
 
-        let is_dark = use_theme().read().name == "dark";
-        let theme_label = if is_dark { "Dark" } else { "Light" };
+        let theme_label = crate::app::theme::ThemeChoice::of(&use_theme().read()).label();
 
         let user_id = crate::utils::matrix::my_user_id().unwrap_or_default();
         let mut confirm_sign_out = use_state(|| false);
         let signing_out = use_state(|| false);
         let is_signing_out = *signing_out.read();
-        // "Verified" / "Not verified" / "Recovery not set up" under Encryption.
-        let mut encryption: State<Option<&'static str>> = use_state(|| None);
+        // "Verified" / "Not verified" / "Recovery not set up" under Encryption:
+        // the last one known while it loads, so the rows below don't shift.
+        let mut encryption: State<&'static str> =
+            use_state(|| LAST_ENCRYPTION.with(|l| l.get()).unwrap_or("Checking…"));
         use_hook(move || {
             let load = move || {
                 spawn(async move {
                     if let Some(Ok(s)) =
                         crate::utils::on_tokio(crate::utils::recovery::status()).await
                     {
-                        encryption.set(Some(security::summary(&s)));
+                        let summary = security::summary(&s);
+                        LAST_ENCRYPTION.with(|l| l.set(Some(summary)));
+                        encryption.set(summary);
                     }
                 });
             };
@@ -76,7 +83,7 @@ impl Component for Settings {
                             .child(section_label("Privacy & Security", c))
                             .child(nav_row(
                                 "Encryption & Sessions",
-                                encryption_line,
+                                Some(encryption_line),
                                 freya_icons::lucide::shield(),
                                 c,
                                 Arc::new(|| {

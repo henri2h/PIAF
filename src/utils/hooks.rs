@@ -166,3 +166,23 @@ pub fn use_remembered_scroll(key: &str) -> RememberedScroll {
     });
     remembered
 }
+
+/// Calls `load` while the end of a scrolled list is within `ahead` px of
+/// the view and `ready()` (not already loading, more to load). `viewport`
+/// and `content` give the heights; read from state, they re-run it too.
+pub fn use_load_near_end(
+    scroll: ScrollController,
+    viewport: impl Fn() -> f32 + 'static,
+    content: impl Fn() -> f32 + 'static,
+    ahead: f32,
+    ready: impl Fn() -> bool + 'static,
+    load: impl Fn() + 'static,
+) {
+    use_side_effect(move || {
+        let (_, y): (i32, i32) = scroll.into();
+        let viewport = viewport();
+        if viewport > 0. && ready() && -y as f32 + viewport >= content() - ahead {
+            load();
+        }
+    });
+}

@@ -1,13 +1,11 @@
-use std::sync::Arc;
-
 use freya::prelude::*;
 use freya_icons::lucide;
 use freya_material_design::prelude::ButtonRippleExt;
 
 use super::key_box::KeyBox;
 use super::password_dialog::PasswordDialog;
-use super::text_box::TextBox;
-use crate::ui::components::{TopAppBar, confirm_dialog};
+use crate::ui::components::TextBox;
+use crate::ui::components::{TopAppBar, confirm_dialog, primary_button};
 use crate::utils::const_values::AppColors;
 use crate::utils::haptics::{self, Haptic};
 use crate::utils::recovery::{self, Failure, KeyInput};
@@ -146,7 +144,13 @@ impl Component for RecoveryFlow {
             }
             true
         };
-        crate::app::navigation::use_back_handler(close.clone());
+        let back_close = close.clone();
+        crate::app::navigation::use_back_handler(move |back| {
+            if back == crate::app::navigation::Back::Handle {
+                back_close();
+            }
+            true
+        });
 
         let current = step.read().clone();
         let title = match kind {
@@ -157,7 +161,7 @@ impl Component for RecoveryFlow {
         };
         let body: Element = match current.clone() {
             Step::Intro if kind == FlowKind::EnterKey => {
-                let mut submit_press = submit_key;
+                let submit_press = submit_key;
                 page(
                     c,
                     lucide::key_round(),
@@ -171,10 +175,11 @@ impl Component for RecoveryFlow {
                     value: key_input,
                     placeholder: "EsTc 1234 abcd …",
                     auto_focus: true,
-                    on_submit: EventHandler::new(move |_: String| submit_key()),
+                    icon: None,
+                    on_submit: Some(EventHandler::new(move |_: String| submit_key())),
                 })
                 .maybe_child(key_error.read().clone().map(|e| error_text(e, c)))
-                .child(primary_button("Continue", move || submit_press()))
+                .child(primary_button("Continue", false, submit_press, c))
                 .into_element()
             }
             Step::Intro => page(
@@ -186,7 +191,12 @@ impl Component for RecoveryFlow {
                  recovery key only you have. Enter it on a new device to read your history \
                  there.",
             )
-            .child(primary_button("Continue", move || run(None, false)))
+            .child(primary_button(
+                "Continue",
+                false,
+                move || run(None, false),
+                c,
+            ))
             .into_element(),
             Step::Working | Step::Password { .. } => {
                 let p = progress.read().clone();
@@ -232,9 +242,12 @@ impl Component for RecoveryFlow {
                 );
                 if failure == Failure::BackupExists && kind == FlowKind::SetUp {
                     page = page
-                        .child(primary_button("Replace the old backup", move || {
-                            run(None, true)
-                        }))
+                        .child(primary_button(
+                            "Replace the old backup",
+                            false,
+                            move || run(None, true),
+                            c,
+                        ))
                         .child(text_button("Cancel", c, {
                             let close = close.clone();
                             move || {
@@ -242,13 +255,18 @@ impl Component for RecoveryFlow {
                             }
                         }));
                 } else {
-                    page = page.child(primary_button("Try again", move || {
-                        if matches!(kind, FlowKind::EnterKey) {
-                            step.set(Step::Intro);
-                        } else {
-                            run(None, false);
-                        }
-                    }));
+                    page = page.child(primary_button(
+                        "Try again",
+                        false,
+                        move || {
+                            if matches!(kind, FlowKind::EnterKey) {
+                                step.set(Step::Intro);
+                            } else {
+                                run(None, false);
+                            }
+                        },
+                        c,
+                    ));
                 }
                 page.into_element()
             }
@@ -315,7 +333,7 @@ impl Component for RecoveryFlow {
                 };
                 let on_close = self.on_close.clone();
                 page(c, lucide::circle_check(), c.status_online, title, text)
-                    .child(primary_button("Done", move || on_close.call(())))
+                    .child(primary_button("Done", false, move || on_close.call(()), c))
                     .into_element()
             }
         };
@@ -337,7 +355,7 @@ impl Component for RecoveryFlow {
 
         let on_close = self.on_close.clone();
         let mut app_bar = TopAppBar::new(title);
-        app_bar.on_back = Some(Arc::new(move || {
+        app_bar.on_back = Some(std::rc::Rc::new(move || {
             close();
         }));
         rect()
@@ -418,17 +436,6 @@ fn page(c: AppColors, icon: bytes::Bytes, tone: (u8, u8, u8), title: &str, text:
         )
 }
 
-fn primary_button(text: &'static str, mut on_press: impl FnMut() + 'static) -> Element {
-    Button::new()
-        .filled()
-        .expanded()
-        .width(Size::fill())
-        .on_press(move |_| on_press())
-        .ripple()
-        .child(label().text(text).font_size(15.))
-        .into_element()
-}
-
 fn text_button(text: &'static str, c: AppColors, mut on_press: impl FnMut() + 'static) -> Element {
     Button::new()
         .flat()
@@ -483,7 +490,7 @@ mod tests {
         test.sync_and_update();
         assert!(has_label(&mut test, "Enter your recovery key"));
         // Base58, key-sized, but not a key.
-        test.write_text(&"1".repeat(48));
+        test.write_text("1".repeat(48));
         test.sync_and_update();
         test.press_key(Key::Named(NamedKey::Enter));
         test.sync_and_update();

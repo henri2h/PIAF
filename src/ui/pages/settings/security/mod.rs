@@ -17,7 +17,6 @@ mod key_box;
 mod password_dialog;
 mod session_sheet;
 mod sessions;
-mod text_box;
 
 use flow::{FlowKind, RecoveryFlow};
 pub(crate) use hero::summary;
@@ -63,8 +62,13 @@ impl Component for SettingsSecurity {
         let mut notice: State<Option<String>> = use_state(|| None);
         let mut advanced = use_state(|| false);
         // Back closes the innermost dialog or the session sheet first.
-        crate::app::navigation::use_back_handler(move || {
+        crate::app::navigation::use_back_handler(move |back| {
             let (mut prompt, mut confirm, mut open) = (sign_out_prompt, confirm, open_session);
+            if back == crate::app::navigation::Back::Check {
+                return prompt.peek().is_some()
+                    || confirm.peek().is_some()
+                    || open.peek().is_some();
+            }
             if prompt.peek().is_some() {
                 prompt.set(None);
             } else if confirm.peek().is_some() {
@@ -180,7 +184,7 @@ impl Component for SettingsSecurity {
                 .child(match &status_now {
                     None => hero_placeholder(c),
                     Some(Ok(s)) => hero::hero_card(s, c, on_action.clone()),
-                    Some(Err(e)) => load_failed(e, c, move || load_status()),
+                    Some(Err(e)) => load_failed(e, c, load_status),
                 }),
         );
         if let Some(Ok(s)) = &status_now {
@@ -200,7 +204,7 @@ impl Component for SettingsSecurity {
                 content =
                     content
                         .child(section("Sessions", c))
-                        .child(load_failed(e, c, move || load_sessions()))
+                        .child(load_failed(e, c, load_sessions))
             }
             Some(Ok(list)) => {
                 let others: Vec<String> = list

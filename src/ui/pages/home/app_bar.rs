@@ -139,32 +139,13 @@ impl Component for HomeAppBar {
                     } else {
                         None
                     })
-                    // Bookmarks button (desktop; Android: More tab)
-                    .maybe_child((!cfg!(target_os = "android")).then(|| {
-                        IconButton::new(
-                            freya_icons::lucide::bookmark(),
-                            c.on_surface_variant,
-                            move |_| {
-                                crate::app::navigation::push(crate::Route::BookmarksPage);
-                            },
-                        )
-                        .tooltip("Bookmarks")
-                        .size(48., 22.)
-                        .into_element()
-                    }))
-                    // Reactions button (desktop; Android: More tab)
-                    .maybe_child((!cfg!(target_os = "android")).then(|| {
-                        IconButton::new(
-                            freya_icons::lucide::heart(),
-                            c.on_surface_variant,
-                            move |_| {
-                                crate::app::navigation::push(crate::Route::ReactionsPage);
-                            },
-                        )
-                        .tooltip("Reactions")
-                        .size(48., 22.)
-                        .into_element()
-                    })),
+                    // Desktop; Android has the Feed tab and the More tab.
+                    .children(
+                        (!cfg!(target_os = "android"))
+                            .then(|| desktop_pages(c))
+                            .into_iter()
+                            .flatten(),
+                    ),
             )
             .child(AccountSwitcher {
                 open: switcher_open,
@@ -197,4 +178,30 @@ fn use_search_key(mut search_open: State<bool>, search_a11y: AccessibilityId) {
             search_a11y.request_focus();
         }
     });
+}
+
+/// The pages the desktop home bar opens: Feed, Bookmarks, Reactions.
+fn desktop_pages(c: crate::utils::const_values::AppColors) -> impl Iterator<Item = Element> {
+    [
+        (freya_icons::lucide::rss(), "Feed", crate::Route::FeedPage),
+        (
+            freya_icons::lucide::bookmark(),
+            "Bookmarks",
+            crate::Route::BookmarksPage,
+        ),
+        (
+            freya_icons::lucide::heart(),
+            "Reactions",
+            crate::Route::ReactionsPage,
+        ),
+    ]
+    .into_iter()
+    .map(move |(icon, tooltip, route)| {
+        IconButton::new(icon, c.on_surface_variant, move |_| {
+            crate::app::navigation::push(route.clone())
+        })
+        .tooltip(tooltip)
+        .size(48., 22.)
+        .into_element()
+    })
 }

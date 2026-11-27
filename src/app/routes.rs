@@ -4,11 +4,13 @@ use freya_router::prelude::Routable;
 use super::layout::Layout;
 use crate::ui::pages::{
     bookmarks::BookmarksPage,
+    feed::{DiscoverPage, FeedPage},
     home::HomePage,
     login::LoginPage,
     mailbox::{ArchivedPage, LowPriorityPage, RecontactPage},
     more::MorePage,
     new_chat::{NewChat, NewGroup, NewGroupConfig, PendingDm, PendingGroup},
+    profile::{CreateProfilePage, EditProfilePage, ProfilePage},
     reactions::ReactionsPage,
     room::RoomPage,
     room_invite::RoomInvite,
@@ -74,6 +76,18 @@ pub enum Route {
         ReactionsPage,
         #[route("/bookmarks")]
         BookmarksPage,
+        /// Android "Feed" tab (desktop: the home bar's feed button).
+        #[route("/feed")]
+        FeedPage,
+        /// A social profile or group (MSC4501).
+        #[route("/profile/:room_id")]
+        ProfilePage { room_id: String },
+        #[route("/discover")]
+        DiscoverPage,
+        #[route("/new-profile")]
+        CreateProfilePage,
+        #[route("/profile/:room_id/edit")]
+        EditProfilePage { room_id: String },
         /// Android "Spaces" tab and a space's rooms.
         #[route("/spaces")]
         SpacesPage,

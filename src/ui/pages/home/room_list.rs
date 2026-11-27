@@ -2,18 +2,20 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 
 use freya::prelude::*;
 
 use super::invites_row::InvitesRow;
 use super::room_list_item::{ROOM_ROW_HEIGHT, RoomListItem};
-use super::room_list_model::{ListRow, Mailbox, RoomFilter, list_rows, visible_rooms};
+use super::room_list_model::{ListRow, Mailbox, RoomFilter, Section, list_rows, visible_rooms};
 use super::room_menu::{RoomSheet, room_sheet};
 use crate::app::keys::{Area, KeyCommand, KeyNav, use_key_commands};
 use crate::app::navigation::navigate_to_room;
 use crate::logging::RenderTimer;
-use crate::ui::components::{empty_state, loading_state};
+use crate::ui::components::{HoverableExt, empty_state, loading_state};
 use crate::utils::const_values::AppColors;
+use crate::utils::haptics::{self, Haptic};
 use crate::utils::room_actions::{RoomAction, run};
 use crate::utils::room_list;
 use crate::utils::room_list::RoomSummary;
@@ -36,12 +38,20 @@ pub struct FilterBarScroll {
 /// Height of a section header row ("Favourites", "Low priority").
 const SECTION_HEADER_HEIGHT: f32 = 36.;
 
+/// Height of the low-priority header, a tap target.
+const FOLD_HEADER_HEIGHT: f32 = 48.;
+
 fn row_height(row: &ListRow) -> f32 {
     match row {
         ListRow::Header(_) => SECTION_HEADER_HEIGHT,
+        ListRow::LowPriority { .. } => FOLD_HEADER_HEIGHT,
         _ => ROOM_ROW_HEIGHT,
     }
 }
+
+/// Whether the low-priority section is unfolded, for the whole session.
+static LOW_PRIORITY_EXPANDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// The rooms the keyboard moves through, in display order, with the top of
 /// each one's row in the list (headers and the invites row shift them).
@@ -81,6 +91,9 @@ pub struct RoomList {
     /// Which list this is: its scroll position is restored under this key
     /// when it mounts again (back from a room in narrow mode).
     pub position_key: String,
+    /// Empty space after the last row, which can then scroll clear of what
+    /// floats over the list's bottom (the new-chat button).
+    pub trailing_space: f32,
 }
 
 impl Component for RoomList {
@@ -98,6 +111,7 @@ impl Component for RoomList {
         // Latest visible rooms, for the key handler (its closure outlives renders).
         let shown: Rc<RefCell<Rc<Shown>>> = use_hook(Default::default);
         let invites_expanded = use_state(|| false);
+        let low_priority_expanded = use_state(|| LOW_PRIORITY_EXPANDED.load(Relaxed));
         let bar_height = self.filter_bar.map_or(0., |bar| bar.height);
         use_list_keys(shown.clone(), scroll, viewport_height, bar_height);
         use_chips_follow_scroll(scroll, initial_y, self.filter_bar);
@@ -113,7 +127,11 @@ impl Component for RoomList {
                 self.scope.as_deref(),
             )
         });
-        let rows = Rc::new(list_rows(&filtered_rooms, *invites_expanded.read()));
+        let rows = Rc::new(list_rows(
+            &filtered_rooms,
+            *invites_expanded.read(),
+            *low_priority_expanded.read(),
+        ));
         *shown.borrow_mut() = Rc::new(shown_rooms(&filtered_rooms, &rows));
         let rooms_len = filtered_rooms.len();
         if rooms_len > 0 {
@@ -147,16 +165,19 @@ impl Component for RoomList {
             snapshot.version,
             *mailbox_tick.read(),
             *invites_expanded.read(),
+            *low_priority_expanded.read(),
             self.scope.as_ref().map(|s| Arc::as_ptr(s) as usize),
         );
         let rows_len = rows.len();
         let sizes = rows.clone();
+        let trailing_space = self.trailing_space;
         rect()
             .expanded()
             .child(
                 VirtualScrollView::new_with_data(list_key, move |item, _| {
                     let Some(row) = rows.get(item.index) else {
-                        return rect().into_element();
+                        // The trailing space.
+                        return rect().key("end").into_element();
                     };
                     match row {
                         // Keyed by room: unkeyed, rows are matched by position, so every
@@ -199,11 +220,16 @@ impl Component for RoomList {
                                     .color(c.primary),
                             )
                             .into_element(),
+                        ListRow::LowPriority { count, expanded } => rect()
+                            .key("low-priority")
+                            .width(Size::fill())
+                            .child(fold_header(*count, *expanded, low_priority_expanded, c))
+                            .into_element(),
                     }
                 })
-                .length(rows_len)
+                .length(rows_len + 1)
                 .item_size(ItemSize::Dynamic(Callback::new(move |i: usize| {
-                    sizes.get(i).map_or(ROOM_ROW_HEIGHT, row_height)
+                    sizes.get(i).map_or(trailing_space, row_height)
                 })))
                 .leading_space(bar_height)
                 .height(Size::fill())
@@ -216,6 +242,42 @@ impl Component for RoomList {
             .maybe_child(room_sheet(sheet, c))
             .into_element()
     }
+}
+
+/// The low-priority section's header: its name and room count, a tap folds
+/// or unfolds its rooms.
+fn fold_header(count: usize, expanded: bool, mut state: State<bool>, c: AppColors) -> Element {
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .height(Size::px(FOLD_HEADER_HEIGHT))
+        .cross_align(Alignment::Center)
+        .content(Content::Flex)
+        .padding(Gaps::new(0., 16., 0., 20.))
+        .on_press(move |_| {
+            haptics::play(Haptic::Click);
+            LOW_PRIORITY_EXPANDED.store(!expanded, Relaxed);
+            state.set(!expanded);
+        })
+        .child(
+            label()
+                .width(Size::flex(1.))
+                .text(format!("{} · {count}", Section::LowPriority.label()))
+                .font_size(12.)
+                .font_weight(FontWeight::MEDIUM)
+                .color(c.primary),
+        )
+        .child(
+            SvgViewer::new(if expanded {
+                freya_icons::lucide::chevron_up()
+            } else {
+                freya_icons::lucide::chevron_down()
+            })
+            .width(Size::px(20.))
+            .height(Size::px(20.))
+            .color(c.on_surface_variant),
+        )
+        .hoverable(Size::fill(), Size::px(FOLD_HEADER_HEIGHT), 0.)
 }
 
 /// Slides the filter bar out as the list scrolls down and back in as soon as
