@@ -595,20 +595,20 @@ pub async fn sign_out_sessions(ids: Vec<String>, password: Option<String>) -> Re
 // ---------------------------------------------------------------------------
 
 /// A failed attempt: the server's UIA challenge, if that's what it was.
-struct Uia {
-    challenge: Option<UiaaInfo>,
-    failure: Failure,
+pub(crate) struct Uia {
+    pub(crate) challenge: Option<UiaaInfo>,
+    pub(crate) failure: Failure,
 }
 
 impl Uia {
-    fn sdk(e: matrix_sdk::Error) -> Self {
+    pub(crate) fn sdk(e: matrix_sdk::Error) -> Self {
         Self {
             challenge: e.as_uiaa_response().cloned(),
             failure: sdk_failure(&e),
         }
     }
 
-    fn http(e: &HttpError) -> Self {
+    pub(crate) fn http(e: &HttpError) -> Self {
         Self {
             challenge: e.as_uiaa_response().cloned(),
             failure: http_failure(e),
@@ -618,7 +618,7 @@ impl Uia {
 
 /// Runs `call` without auth; when the server answers with a password
 /// challenge, again with `password` (else [`Failure::NeedsPassword`]).
-async fn with_password<T, F, Fut>(
+pub(crate) async fn with_password<T, F, Fut>(
     client: &Client,
     password: Option<&str>,
     mut call: F,
@@ -686,14 +686,14 @@ fn recovery_failure(e: &RecoveryError) -> Failure {
     }
 }
 
-fn sdk_failure(e: &matrix_sdk::Error) -> Failure {
+pub(crate) fn sdk_failure(e: &matrix_sdk::Error) -> Failure {
     match e {
         matrix_sdk::Error::Http(e) => http_failure(e),
         other => Failure::Other(other.to_string()),
     }
 }
 
-fn http_failure(e: &HttpError) -> Failure {
+pub(crate) fn http_failure(e: &HttpError) -> Failure {
     match e {
         HttpError::Reqwest(_) => Failure::NoConnection,
         HttpError::Cached(inner) => http_failure(inner),

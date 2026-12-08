@@ -7,13 +7,23 @@ use crate::ui::components::{ListItem, TopAppBar, confirm_dialog};
 use crate::utils::const_values::AppColors;
 use crate::utils::use_app_colors;
 
+mod about;
+mod account;
+mod advanced;
 mod appearance;
+mod notification_rules;
 mod notifications;
+mod privacy;
 mod profile;
 mod security;
+mod switch_row;
 
+pub use about::SettingsAbout;
+pub use account::SettingsAccount;
+pub use advanced::SettingsAdvanced;
 pub use appearance::SettingsAppearance;
 pub use notifications::SettingsNotifications;
+pub use privacy::SettingsPrivacy;
 pub use profile::SettingsProfile;
 pub use security::SettingsSecurity;
 
@@ -80,6 +90,15 @@ impl Component for Settings {
                                     crate::app::navigation::push(Route::SettingsProfile);
                                 }),
                             ))
+                            .child(nav_row(
+                                "Account",
+                                Some("Password, email, deactivation"),
+                                freya_icons::lucide::key_round(),
+                                c,
+                                Arc::new(|| {
+                                    crate::app::navigation::push(Route::SettingsAccount);
+                                }),
+                            ))
                             .child(section_label("Privacy & Security", c))
                             .child(nav_row(
                                 "Encryption & Sessions",
@@ -90,10 +109,19 @@ impl Component for Settings {
                                     crate::app::navigation::push(Route::SettingsSecurity);
                                 }),
                             ))
+                            .child(nav_row(
+                                "Privacy",
+                                Some("Read receipts, typing, ignored users"),
+                                freya_icons::lucide::eye_off(),
+                                c,
+                                Arc::new(|| {
+                                    crate::app::navigation::push(Route::SettingsPrivacy);
+                                }),
+                            ))
                             .child(section_label("System", c))
                             .child(nav_row(
                                 "Notifications",
-                                None,
+                                Some("Chats, mentions, keywords"),
                                 freya_icons::lucide::bell(),
                                 c,
                                 Arc::new(|| {
@@ -108,6 +136,25 @@ impl Component for Settings {
                                 c,
                                 Arc::new(|| {
                                     crate::app::navigation::push(Route::SettingsAppearance);
+                                }),
+                            ))
+                            .child(section_label("More", c))
+                            .child(nav_row(
+                                "Advanced",
+                                None,
+                                freya_icons::lucide::wrench(),
+                                c,
+                                Arc::new(|| {
+                                    crate::app::navigation::push(Route::SettingsAdvanced);
+                                }),
+                            ))
+                            .child(nav_row(
+                                "About & Help",
+                                Some(env!("CARGO_PKG_VERSION")),
+                                freya_icons::lucide::info(),
+                                c,
+                                Arc::new(|| {
+                                    crate::app::navigation::push(Route::SettingsAbout);
                                 }),
                             ))
                             .child(section_label("Session", c))
@@ -166,6 +213,22 @@ pub(super) fn button_label(icon: bytes::Bytes, text: &'static str, c: AppColors)
                 .height(Size::px(16.)),
         )
         .child(label().text(text))
+}
+
+/// A paragraph under a section label (hints, errors), wrapping in the
+/// page's margins.
+pub(super) fn note(text: impl Into<String>, color: (u8, u8, u8)) -> Element {
+    rect()
+        .width(Size::fill())
+        .padding(Gaps::new(4., 16., 8., 16.))
+        .child(
+            label()
+                .width(Size::fill())
+                .text(text.into())
+                .font_size(13.)
+                .color(color),
+        )
+        .into_element()
 }
 
 pub(super) fn section_label(text: &str, c: AppColors) -> Element {

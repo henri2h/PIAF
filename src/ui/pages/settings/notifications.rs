@@ -1,5 +1,7 @@
 use freya::prelude::*;
 
+use super::notification_rules::NotificationRules;
+use super::switch_row::SwitchRow;
 use crate::ui::components::TopAppBar;
 #[cfg(target_os = "android")]
 use crate::utils::const_values::AppColors;
@@ -94,7 +96,22 @@ impl Component for SettingsNotifications {
                         rect()
                             .vertical()
                             .width(Size::fill())
-                            .padding(Gaps::new_all(24.))
+                            .padding(Gaps::new(8., 0., 8., 0.))
+                            .child(NotificationRules {})
+                            .child(super::section_label("This device", c))
+                            .maybe_child((!cfg!(target_os = "android")).then(|| {
+                                SwitchRow::pref(
+                                    "Desktop notifications",
+                                    &crate::utils::prefs::DESKTOP_NOTIFICATIONS,
+                                )
+                                .supporting("While PIAF is in the background")
+                            })),
+                    )
+                    .child(
+                        rect()
+                            .vertical()
+                            .width(Size::fill())
+                            .padding(Gaps::new(8., 24., 24., 24.))
                             .spacing(16.)
                             .child({
                                 #[cfg(target_os = "android")]
@@ -113,11 +130,7 @@ impl Component for SettingsNotifications {
                                     c,
                                 );
                                 #[cfg(not(target_os = "android"))]
-                                let el = label()
-                                    .text("Push notifications are only available on Android.")
-                                    .font_size(14.)
-                                    .color(c.on_surface_muted)
-                                    .into_element();
+                                let el = rect().into_element();
                                 el
                             }),
                     ),

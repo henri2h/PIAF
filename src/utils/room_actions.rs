@@ -81,7 +81,11 @@ async fn apply(room: &Room, action: RoomAction) -> anyhow::Result<()> {
                 && let Some(event_id) = event.event_id()
             {
                 room.send_single_receipt(
-                    ReceiptType::Read,
+                    if crate::utils::prefs::SEND_READ_RECEIPTS.get() {
+                        ReceiptType::Read
+                    } else {
+                        ReceiptType::ReadPrivate
+                    },
                     ReceiptThread::Unthreaded,
                     event_id.to_owned(),
                 )

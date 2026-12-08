@@ -5,7 +5,7 @@ use crate::utils::const_values::AppColors;
 use crate::utils::use_app_colors;
 
 /// A filled field whose text shows as dots (passwords).
-pub(super) fn secret_field(
+pub(in crate::ui::pages::settings) fn secret_field(
     value: State<String>,
     placeholder: &'static str,
     auto_focus: bool,
@@ -26,7 +26,7 @@ pub(super) fn secret_field(
 /// Asks for the account password when the server wants it confirmed
 /// (user-interactive auth). `error`: the last try was refused.
 #[derive(PartialEq)]
-pub(super) struct PasswordDialog {
+pub(in crate::ui::pages::settings) struct PasswordDialog {
     pub message: &'static str,
     pub error: Option<String>,
     pub on_cancel: EventHandler<()>,

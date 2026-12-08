@@ -83,6 +83,10 @@ impl Component for Layout {
                     | Route::SettingsSecurity
                     | Route::SettingsNotifications
                     | Route::SettingsAppearance
+                    | Route::SettingsAccount
+                    | Route::SettingsPrivacy
+                    | Route::SettingsAbout
+                    | Route::SettingsAdvanced
                     | Route::NewChat
                     | Route::NewGroup
                     | Route::NewGroupConfig

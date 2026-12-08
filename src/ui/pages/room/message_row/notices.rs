@@ -1,7 +1,9 @@
 //! Rows that aren't bubbles: day dividers, the read marker, membership changes.
 
 use freya::prelude::*;
-use matrix_sdk_ui::timeline::{MembershipChange, RoomMembershipChange};
+use matrix_sdk_ui::timeline::{
+    EventTimelineItem, MembershipChange, RoomMembershipChange, TimelineItemContent,
+};
 
 use crate::utils::const_values::AppColors;
 
@@ -100,4 +102,66 @@ pub(super) fn placeholder(icon: Bytes, text: &str, color: (u8, u8, u8)) -> Eleme
                 .color(color),
         )
         .into_element()
+}
+
+/// Advanced › "Show hidden events": a line for an event the timeline
+/// otherwise leaves out; `None` for what is shown anyway.
+pub(super) fn hidden_event_text(event: &EventTimelineItem) -> Option<String> {
+    let sender = crate::utils::room_preview::sender_name(event);
+    Some(match event.content() {
+        TimelineItemContent::MembershipChange(m) => {
+            if membership_text(m).is_some() {
+                return None;
+            }
+            let name = m
+                .display_name()
+                .unwrap_or_else(|| m.user_id().localpart().to_string());
+            format!("{name}: membership updated")
+        }
+        TimelineItemContent::ProfileChange(p) => {
+            let name = p.user_id().localpart().to_string();
+            match (p.displayname_change(), p.avatar_url_change()) {
+                (Some(change), _) => match (&change.old, &change.new) {
+                    (Some(old), Some(new)) => format!("{old} changed their name to {new}"),
+                    (None, Some(new)) => format!("{name} set their name to {new}"),
+                    (Some(old), None) => format!("{old} removed their name"),
+                    (None, None) => format!("{name} updated their profile"),
+                },
+                (None, Some(_)) => format!("{sender} changed their avatar"),
+                (None, None) => format!("{sender} updated their profile"),
+            }
+        }
+        TimelineItemContent::OtherState(state) => {
+            let event_type = state.content().event_type().to_string();
+            let what = match event_type.as_str() {
+                "m.room.create" => "created the room".to_string(),
+                "m.room.name" => "changed the room name".to_string(),
+                "m.room.topic" => "changed the topic".to_string(),
+                "m.room.avatar" => "changed the room avatar".to_string(),
+                "m.room.power_levels" => "changed permissions".to_string(),
+                "m.room.join_rules" => "changed who can join".to_string(),
+                "m.room.history_visibility" => "changed who can read the history".to_string(),
+                "m.room.guest_access" => "changed guest access".to_string(),
+                "m.room.encryption" => "turned on encryption".to_string(),
+                "m.room.canonical_alias" => "changed the room address".to_string(),
+                "m.room.pinned_events" => "changed the pinned messages".to_string(),
+                "m.room.server_acl" => "changed the server permissions".to_string(),
+                "m.room.tombstone" => "upgraded the room".to_string(),
+                "m.space.child" => "changed the space's rooms".to_string(),
+                "m.space.parent" => "changed the parent space".to_string(),
+                other => format!("sent {other}"),
+            };
+            format!("{sender} {what}")
+        }
+        TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+            format!("{sender} sent a {event_type} event PIAF can't read")
+        }
+        TimelineItemContent::FailedToParseState { event_type, .. } => {
+            format!("{sender} sent a {event_type} state event PIAF can't read")
+        }
+        TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. } => {
+            format!("{sender} started a call")
+        }
+        TimelineItemContent::MsgLike(_) => return None,
+    })
 }

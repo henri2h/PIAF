@@ -76,6 +76,9 @@ async fn send_desktop_notification(
     room: Room,
     client: Client,
 ) {
+    if !crate::utils::prefs::DESKTOP_NOTIFICATIONS.get() {
+        return;
+    }
     let event_ts_ms: u64 = ev.origin_server_ts.0.into();
     if !should_notify(
         event_ts_ms,

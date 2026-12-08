@@ -14,7 +14,7 @@ use crate::utils::{bridge_watch, on_tokio, use_app_colors, verification};
 mod flow;
 mod hero;
 mod key_box;
-mod password_dialog;
+pub(super) mod password_dialog;
 mod session_sheet;
 mod sessions;
 

@@ -21,7 +21,8 @@ use crate::ui::pages::{
     room_settings::RoomSettings,
     search::SearchPage,
     settings::{
-        Settings, SettingsAppearance, SettingsNotifications, SettingsProfile, SettingsSecurity,
+        Settings, SettingsAbout, SettingsAccount, SettingsAdvanced, SettingsAppearance,
+        SettingsNotifications, SettingsPrivacy, SettingsProfile, SettingsSecurity,
     },
     spaces::{SpacePage, SpacesPage},
     thread::ThreadPage,
@@ -48,6 +49,14 @@ pub enum Route {
         SettingsNotifications,
         #[route("/settings/appearance")]
         SettingsAppearance,
+        #[route("/settings/account")]
+        SettingsAccount,
+        #[route("/settings/privacy")]
+        SettingsPrivacy,
+        #[route("/settings/about")]
+        SettingsAbout,
+        #[route("/settings/advanced")]
+        SettingsAdvanced,
         #[route("/new-chat")]
         NewChat,
         #[route("/new-group")]

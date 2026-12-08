@@ -64,6 +64,10 @@ impl Component for Layout {
                     | Route::SettingsSecurity
                     | Route::SettingsNotifications
                     | Route::SettingsAppearance
+                    | Route::SettingsAccount
+                    | Route::SettingsPrivacy
+                    | Route::SettingsAbout
+                    | Route::SettingsAdvanced
                     | Route::RoomPage { .. }
                     | Route::ThreadPage { .. }
                     | Route::RoomSearch { .. }

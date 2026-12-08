@@ -83,6 +83,25 @@ impl Component for UserPopupOverlay {
             });
         });
 
+        // Whether we ignore them; `None` while unknown, and for ourselves.
+        let ignored: State<Option<bool>> = use_state(|| None);
+        let ignore_tick = use_watch_tick(&crate::utils::account::changes());
+        let ignore_key = (user_id_key.clone(), *ignore_tick.read());
+        use_side_effect_with_deps(&ignore_key, move |(user_id, _)| {
+            let mut ignored = ignored;
+            ignored.set(None);
+            let is_me = crate::utils::matrix::my_user_id().as_deref() == Some(user_id.as_str());
+            if user_id.is_empty() || is_me {
+                return;
+            }
+            let user_id = user_id.clone();
+            spawn(async move {
+                if let Some(value) = on_tokio(crate::utils::account::is_ignored(user_id)).await {
+                    ignored.set(Some(value));
+                }
+            });
+        });
+
         let Some(info) = info_opt else {
             return rect().into_element();
         };
@@ -207,6 +226,25 @@ impl Component for UserPopupOverlay {
                                 open.set(None);
                                 crate::app::navigation::push(crate::Route::ProfilePage {
                                     room_id: room_id.clone(),
+                                });
+                            }),
+                        )
+                    }))
+                    .maybe_child((*ignored.read()).map(|is_ignored| {
+                        let user_id = info.user_id.clone();
+                        crate::ui::components::dialog_button(
+                            if is_ignored { "Unignore" } else { "Ignore" },
+                            None,
+                            if is_ignored { c.primary } else { c.error },
+                            EventHandler::new(move |_| {
+                                let user_id = user_id.clone();
+                                tokio::spawn(async move {
+                                    if let Err(e) =
+                                        crate::utils::account::set_ignored(user_id, !is_ignored)
+                                            .await
+                                    {
+                                        tracing::warn!("ignore user: {}", e.message());
+                                    }
                                 });
                             }),
                         )

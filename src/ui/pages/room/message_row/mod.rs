@@ -36,7 +36,9 @@ use super::ui_ctx::{ReplyTo, RoomUiCtx, use_room_ui_ctx};
 use crate::logging::RenderTimer;
 use content::{ContentCtx, message_content};
 use meta::Meta;
-use notices::{date_separator, membership_text, notice, placeholder, read_marker};
+use notices::{
+    date_separator, hidden_event_text, membership_text, notice, placeholder, read_marker,
+};
 use reactions::reactions_row;
 use receipts::{failed_send_row, read_receipts_row};
 use reply_quote::Quote;
@@ -144,10 +146,9 @@ impl Component for MessageRow {
                 .into_element()
         };
         match event.content() {
-            TimelineItemContent::MembershipChange(m) => match membership_text(m) {
-                Some(text) => with_date(notice(text, c)),
-                None => rect().into_element(),
-            },
+            TimelineItemContent::MembershipChange(m) if membership_text(m).is_some() => {
+                with_date(notice(membership_text(m).unwrap_or_default(), c))
+            }
             TimelineItemContent::MsgLike(msg_like) => {
                 let Some((bubble, quote)) = self.bubble(event, msg_like, ui, guard, c) else {
                     return rect().into_element();
@@ -244,7 +245,12 @@ impl Component for MessageRow {
                     }));
                 with_date(selectable(row, event, selection.as_deref(), ui, c))
             }
-            _ => rect().into_element(),
+            _ => match hidden_event_text(event)
+                .filter(|_| crate::utils::prefs::SHOW_HIDDEN_EVENTS.get())
+            {
+                Some(text) => with_date(notice(text, c)),
+                None => rect().into_element(),
+            },
         }
     }
 }

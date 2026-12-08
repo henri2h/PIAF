@@ -247,9 +247,12 @@ pub async fn mark_read(client: &Client, room_id: &str, event_id: &str) -> bool {
     let (Some(room), Ok(event_id)) = (room_of(client, room_id), EventId::parse(event_id)) else {
         return false;
     };
-    let receipts = Receipts::new()
-        .fully_read_marker(event_id.clone())
-        .public_read_receipt(event_id);
+    let receipts = Receipts::new().fully_read_marker(event_id.clone());
+    let receipts = if crate::utils::prefs::SEND_READ_RECEIPTS.get() {
+        receipts.public_read_receipt(event_id)
+    } else {
+        receipts.private_read_receipt(event_id)
+    };
     let sent = room.send_multiple_receipts(receipts).await;
     let _ = room.set_unread_flag(false).await;
     if let Err(e) = &sent {

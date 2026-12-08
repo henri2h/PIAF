@@ -1,3 +1,4 @@
+pub mod account;
 pub mod accounts;
 pub mod avatars;
 pub mod bookmarks;
@@ -23,8 +24,10 @@ pub mod notes;
 #[cfg(not(target_os = "android"))]
 pub mod notifications;
 pub mod polls;
+pub mod prefs;
 #[cfg(target_os = "android")]
 pub mod push;
+pub mod push_rules;
 pub mod queries;
 pub mod reactions;
 pub mod recent_searches;

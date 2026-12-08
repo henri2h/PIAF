@@ -546,11 +546,12 @@ async fn run_action(
         MsgAction::MarkRead if mode.thread_root().is_some() => {
             // A threaded receipt, on the thread's latest event.
             use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-            if timeline
-                .mark_as_read(ReceiptType::Read)
-                .await
-                .is_ok_and(|sent| sent)
-            {
+            let receipt = if crate::utils::prefs::SEND_READ_RECEIPTS.get() {
+                ReceiptType::Read
+            } else {
+                ReceiptType::ReadPrivate
+            };
+            if timeline.mark_as_read(receipt).await.is_ok_and(|sent| sent) {
                 notify_sync();
             }
         }
@@ -567,15 +568,21 @@ async fn run_action(
                     None => return Ok(()),
                 },
             };
-            let receipts = Receipts::new()
-                .public_read_receipt(latest.clone())
-                .fully_read_marker(latest);
+            let receipts = Receipts::new().fully_read_marker(latest.clone());
+            let receipts = if crate::utils::prefs::SEND_READ_RECEIPTS.get() {
+                receipts.public_read_receipt(latest)
+            } else {
+                receipts.private_read_receipt(latest)
+            };
             if timeline.send_multiple_receipts(receipts).await.is_ok() {
                 notify_sync();
             }
         }
         MsgAction::Typing(typing) => {
-            let _ = room.typing_notice(typing).await;
+            // Turned off: still clear a "typing…" sent before.
+            if !typing || crate::utils::prefs::SEND_TYPING.get() {
+                let _ = room.typing_notice(typing).await;
+            }
         }
     }
     Ok(())
