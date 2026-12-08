@@ -80,11 +80,14 @@ pub fn use_app_colors() -> AppColors {
 }
 
 thread_local! {
-    static SCROLL_POSITIONS: std::cell::RefCell<std::collections::HashMap<String, i32>> =
+    static SCROLL_POSITIONS: std::cell::RefCell<std::collections::HashMap<String, f64>> =
         Default::default();
 }
 
-type Bounds = Option<(freya::prelude::Size2D, freya::prelude::Size2D)>;
+type Bounds = Option<(ScrollSize, ScrollSize)>;
+
+/// Positions closer than this are the same (offsets are fractional).
+const SAME_POSITION_PX: f64 = 0.5;
 
 /// A scroll controller that starts where its list was last left; see
 /// [`use_remembered_scroll`].
@@ -92,11 +95,11 @@ type Bounds = Option<(freya::prelude::Size2D, freya::prelude::Size2D)>;
 pub struct RememberedScroll {
     pub scroll: ScrollController,
     /// The offset it started at.
-    pub initial_y: i32,
+    pub initial_y: f64,
     /// The position still to reach, while the content is too short for it.
-    pending: Rc<Cell<Option<i32>>>,
+    pending: Rc<Cell<Option<f64>>>,
     /// The layout and position after the last time it was applied.
-    applied_to: Rc<Cell<Option<(Bounds, i32)>>>,
+    applied_to: Rc<Cell<Option<(Bounds, f64)>>>,
 }
 
 impl RememberedScroll {
@@ -104,8 +107,8 @@ impl RememberedScroll {
     /// before the list unmounts for a while (an overlay replacing it), as
     /// it comes back laid out shorter at first and would be clamped.
     pub fn keep_position(&self) {
-        let (_, y): (i32, i32) = self.scroll.into();
-        self.pending.set((y != 0).then_some(y));
+        let (_, y): (f64, f64) = self.scroll.into();
+        self.pending.set((y != 0.).then_some(y));
         self.applied_to.set(None);
     }
 }
@@ -124,10 +127,10 @@ pub fn use_remembered_scroll(key: &str) -> RememberedScroll {
         current_key.replace(key.to_string());
     }
     let initial_y =
-        use_hook(|| SCROLL_POSITIONS.with(|p| p.borrow().get(key).copied().unwrap_or(0)));
-    let mut scroll = use_hook(|| ScrollController::new(0, initial_y));
-    let pending = use_hook(|| Rc::new(Cell::new((initial_y != 0).then_some(initial_y))));
-    let applied_to: Rc<Cell<Option<(Bounds, i32)>>> = use_hook(|| Rc::new(Cell::new(None)));
+        use_hook(|| SCROLL_POSITIONS.with(|p| p.borrow().get(key).copied().unwrap_or(0.)));
+    let mut scroll = use_hook(|| ScrollController::new(0., initial_y));
+    let pending = use_hook(|| Rc::new(Cell::new((initial_y != 0.).then_some(initial_y))));
+    let applied_to: Rc<Cell<Option<(Bounds, f64)>>> = use_hook(|| Rc::new(Cell::new(None)));
     let remembered = RememberedScroll {
         scroll,
         initial_y,
@@ -136,26 +139,26 @@ pub fn use_remembered_scroll(key: &str) -> RememberedScroll {
     };
     use_side_effect(move || {
         // Subscribes to the position and to each layout.
-        let (_, y): (i32, i32) = scroll.into();
+        let (_, y): (f64, f64) = scroll.into();
         let bounds = *scroll.bounds.read();
         if let Some(target) = pending.get() {
             // The same layout, moved since: the user scrolled.
             let moved = bounds.is_some()
-                && applied_to
-                    .get()
-                    .is_some_and(|(applied, at)| applied == bounds && at != y);
+                && applied_to.get().is_some_and(|(applied, at)| {
+                    applied == bounds && (at - y).abs() > SAME_POSITION_PX
+                });
             // Only once the content can hold it: the position is clamped
             // after the layout that shrank it is published.
-            let reached = y == target
+            let reached = (y - target).abs() <= SAME_POSITION_PX
                 && bounds.is_some_and(|(content, viewport)| {
-                    content.height - viewport.height >= -target as f32 - 1.
+                    content.height - viewport.height >= target - 1.
                 });
             if reached || moved || scroll.is_dragging() {
                 pending.set(None);
             } else {
                 if bounds.is_some() {
                     scroll.scroll_to_y(target);
-                    let (_, now): (i32, i32) = scroll.into();
+                    let (_, now): (f64, f64) = scroll.into();
                     applied_to.set(Some((bounds, now)));
                 }
                 return;
@@ -179,9 +182,9 @@ pub fn use_load_near_end(
     load: impl Fn() + 'static,
 ) {
     use_side_effect(move || {
-        let (_, y): (i32, i32) = scroll.into();
+        let (_, y): (f64, f64) = scroll.into();
         let viewport = viewport();
-        if viewport > 0. && ready() && -y as f32 + viewport >= content() - ahead {
+        if viewport > 0. && ready() && y as f32 + viewport >= content() - ahead {
             load();
         }
     });

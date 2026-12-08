@@ -1,7 +1,27 @@
 use freya::prelude::*;
 
-use crate::ui::components::{Dialog, dialog_button};
+use crate::ui::components::{Dialog, TextBox, TextKind, dialog_button};
+use crate::utils::const_values::AppColors;
 use crate::utils::use_app_colors;
+
+/// A filled field whose text shows as dots (passwords).
+pub(super) fn secret_field(
+    value: State<String>,
+    placeholder: &'static str,
+    auto_focus: bool,
+    mut on_submit: impl FnMut() + 'static,
+    _c: AppColors,
+) -> Element {
+    TextBox {
+        value,
+        placeholder,
+        kind: TextKind::Secret,
+        auto_focus,
+        icon: None,
+        on_submit: Some(EventHandler::new(move |_: String| on_submit())),
+    }
+    .into_element()
+}
 
 /// Asks for the account password when the server wants it confirmed
 /// (user-interactive auth). `error`: the last try was refused.
@@ -38,22 +58,7 @@ impl Component for PasswordDialog {
                     .font_size(14.)
                     .color(c.on_surface_variant),
             )
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .corner_radius(12.)
-                    .background(c.surface_container_high)
-                    .padding(Gaps::new(0., 4., 0., 12.))
-                    .child(
-                        Input::new(password)
-                            .flat()
-                            .width(Size::fill())
-                            .placeholder("Password")
-                            .mode(InputMode::Hidden('•'))
-                            .auto_focus(true)
-                            .on_submit(move |_: String| submit_enter()),
-                    ),
-            )
+            .child(secret_field(password, "Password", true, submit_enter, c))
             .maybe_child(self.error.clone().map(|error| {
                 label()
                     .width(Size::fill())

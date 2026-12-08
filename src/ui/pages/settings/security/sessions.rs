@@ -144,12 +144,13 @@ pub(super) fn session_row(
         .into_element()
 }
 
-/// "This session", "Other sessions" and the sign-out-all row.
+/// "This session", "Other sessions" and the sign-out rows. `on_sign_out`
+/// gets the sessions and whether they are the inactive ones.
 pub(super) fn sessions_section(
     sessions: &[Session],
     c: AppColors,
     on_open: EventHandler<String>,
-    on_sign_out_others: EventHandler<()>,
+    on_sign_out: EventHandler<(Vec<String>, bool)>,
 ) -> Vec<Element> {
     let now = crate::utils::now_ms();
     let mut out = Vec::new();
@@ -164,14 +165,38 @@ pub(super) fn sessions_section(
     out.extend(current.into_iter().map(row));
     if !others.is_empty() {
         out.push(section(&format!("Other sessions ({})", others.len()), c));
+        let inactive: Vec<String> = others
+            .iter()
+            .filter(|s| is_inactive(s, now))
+            .map(|s| s.id.clone())
+            .collect();
+        let all: Vec<String> = others.iter().map(|s| s.id.clone()).collect();
         out.extend(others.into_iter().map(row));
-        out.push(
-            ListItem::new("Sign out of all other sessions")
-                .icon(lucide::log_out(), c.error)
+        // When every other session is inactive, its row alone covers them.
+        let some_active = inactive.len() < all.len();
+        if !inactive.is_empty() {
+            let on_sign_out = on_sign_out.clone();
+            out.push(
+                ListItem::new(format!(
+                    "Sign out of inactive sessions ({})",
+                    inactive.len()
+                ))
+                .icon(lucide::clock_alert(), c.error)
+                .supporting("Not used for 90 days or more")
                 .destructive()
-                .on_press(move |_| on_sign_out_others.call(()))
+                .on_press(move |_| on_sign_out.call((inactive.clone(), true)))
                 .into_element(),
-        );
+            );
+        }
+        if some_active {
+            out.push(
+                ListItem::new("Sign out of all other sessions")
+                    .icon(lucide::log_out(), c.error)
+                    .destructive()
+                    .on_press(move |_| on_sign_out.call((all.clone(), false)))
+                    .into_element(),
+            );
+        }
     }
     out
 }

@@ -162,7 +162,7 @@ pub(super) fn message_actions(
             label: "Copy text",
             destructive: false,
             run: Box::new(move || {
-                let _ = Clipboard::set(text.clone());
+                Clipboard::set_text_deferred(text.clone());
             }),
         });
     }

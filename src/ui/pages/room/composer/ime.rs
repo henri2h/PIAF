@@ -12,7 +12,7 @@ use crate::utils::ime_edit::{Composing, apply_ime_event, finish_composition};
 /// Shows the keyboard while `focus` is focused, applies what it types to
 /// `editable` and re-syncs it when the text changes elsewhere (send, a
 /// mention, a cursor tap).
-pub(super) fn use_composer_ime(mut editable: UseEditable, focus: Memo<Focus>, preedit: Composing) {
+pub(crate) fn use_composer_ime(mut editable: UseEditable, focus: Memo<Focus>, preedit: Composing) {
     let is_focused = focus().is_focused();
     // The text and cursor the keyboard last saw: only changes made
     // elsewhere re-sync it.

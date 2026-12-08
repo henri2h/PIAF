@@ -3,7 +3,7 @@ use freya_icons::lucide;
 
 use super::sessions::{activity_label, session_icon, verified_badge};
 use crate::ui::components::TextBox;
-use crate::ui::components::{ListItem, adaptive_sheet};
+use crate::ui::components::{ListItem, TextKind, adaptive_sheet};
 use crate::utils::recovery::{self, Session};
 use crate::utils::{on_tokio, use_app_colors};
 
@@ -102,6 +102,7 @@ impl Component for SessionSheet {
                     .child(rect().width(Size::flex(1.)).child(TextBox {
                         value: name,
                         placeholder: "Session name",
+                        kind: TextKind::Plain,
                         auto_focus: false,
                         icon: None,
                         on_submit: Some(EventHandler::new(move |_: String| save_submit())),

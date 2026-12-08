@@ -7,7 +7,7 @@ use freya_router::prelude::RouterContext;
 
 use super::form::{CoverView, field, heading, preview_card};
 use crate::Route;
-use crate::ui::components::{TextBox, TopAppBar, primary_button};
+use crate::ui::components::{TextBox, TextKind, TopAppBar, primary_button};
 use crate::utils::avatars::AvatarSource;
 use crate::utils::const_values::AppColors;
 use crate::utils::social::profile::{self, NewProfile, Privacy};
@@ -124,6 +124,7 @@ impl Component for CreateProfilePage {
                 TextBox {
                     value: name,
                     placeholder: "How people know you",
+                    kind: TextKind::Plain,
                     auto_focus: false,
                     icon: None,
                     on_submit: None,
@@ -135,6 +136,7 @@ impl Component for CreateProfilePage {
                 TextBox {
                     value: bio,
                     placeholder: "A line about you (optional)",
+                    kind: TextKind::Plain,
                     auto_focus: false,
                     icon: None,
                     on_submit: None,

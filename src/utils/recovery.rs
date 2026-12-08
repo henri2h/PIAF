@@ -1,5 +1,5 @@
 //! Encryption set-up of the active account: recovery (secret storage + key
-//! backup, opened with a recovery key), cross-signing, this session's
+//! backup, opened with a recovery key or a recovery password), cross-signing, this session's
 //! verification and the account's sessions. All of it runs on tokio (call
 //! through `on_tokio`). Never log the recovery key or the password.
 
@@ -15,6 +15,9 @@ use matrix_sdk::ruma::OwnedDeviceId;
 use matrix_sdk::ruma::api::client::uiaa::{
     self, AuthData, AuthType, MatrixUserIdentifier, UiaaInfo, UserIdentifier,
 };
+use matrix_sdk::ruma::events::GlobalAccountDataEventType;
+use matrix_sdk::ruma::events::secret_storage::default_key::SecretStorageDefaultKeyEventContent;
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::{Client, HttpError};
 use tokio::sync::watch;
 
@@ -24,6 +27,8 @@ use super::matrix::CLIENT;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Status {
     pub recovery: RecoveryState,
+    /// Secret storage also opens with a recovery password (passphrase).
+    pub has_passphrase: bool,
     pub backup: Backup,
     /// This session, cross-signed by our identity.
     pub session: VerificationState,
@@ -213,8 +218,11 @@ pub async fn status() -> Result<Status, Failure> {
         enc.backups().are_enabled().await,
         upload,
     );
+    let recovery = enc.recovery().state();
+    let has_passphrase = recovery != RecoveryState::Disabled && has_passphrase(&client).await;
     Ok(Status {
-        recovery: enc.recovery().state(),
+        recovery,
+        has_passphrase,
         backup,
         session: enc.verification_state().get(),
         has_identity,
@@ -242,6 +250,39 @@ fn percent(done: usize, total: usize) -> u8 {
         .map_or(100, |p| p as u8)
 }
 
+/// Whether the default secret storage key has a passphrase. Read from the
+/// store (the room list syncs global account data), else from the server:
+/// a fresh session may not have the account data yet.
+async fn has_passphrase(client: &Client) -> bool {
+    let account = client.account();
+    let default_type = GlobalAccountDataEventType::SecretStorageDefaultKey;
+    let default = match account.account_data_raw(default_type.clone()).await {
+        Ok(Some(raw)) => Some(raw.cast_unchecked()),
+        _ => account
+            .fetch_account_data(default_type)
+            .await
+            .ok()
+            .flatten()
+            .map(|raw| raw.cast_unchecked()),
+    };
+    let Some(default) =
+        default.and_then(|raw: Raw<SecretStorageDefaultKeyEventContent>| raw.deserialize().ok())
+    else {
+        return false;
+    };
+    let key_type = GlobalAccountDataEventType::SecretStorageKey(default.key_id);
+    let key = match account.account_data_raw(key_type.clone()).await {
+        Ok(Some(raw)) => Some(raw),
+        _ => account.fetch_account_data(key_type).await.ok().flatten(),
+    };
+    key.and_then(|raw| {
+        raw.get_field::<serde::de::IgnoredAny>("passphrase")
+            .ok()
+            .flatten()
+    })
+    .is_some()
+}
+
 /// Whether the server has our cross-signing identity. Asked directly: after
 /// a failed upload the store already holds the identity we created.
 async fn server_has_identity(client: &Client) -> Result<bool, Failure> {
@@ -259,15 +300,24 @@ async fn server_has_identity(client: &Client) -> Result<bool, Failure> {
 
 /// Sets up recovery: cross-signing if the account has none (`password` when
 /// the server asks for it), a key backup (`replace_backup`: deletes one this
-/// session can't open) and secret storage. Returns the new recovery key.
-pub async fn set_up(password: Option<String>, replace_backup: bool) -> Result<String, Failure> {
-    let result = set_up_inner(password, replace_backup).await;
+/// session can't open) and secret storage, which `passphrase` opens too.
+/// Returns the new recovery key.
+pub async fn set_up(
+    password: Option<String>,
+    replace_backup: bool,
+    passphrase: Option<String>,
+) -> Result<String, Failure> {
+    let result = set_up_inner(password, replace_backup, passphrase).await;
     set_progress(None);
     bump();
     result
 }
 
-async fn set_up_inner(password: Option<String>, replace_backup: bool) -> Result<String, Failure> {
+async fn set_up_inner(
+    password: Option<String>,
+    replace_backup: bool,
+    passphrase: Option<String>,
+) -> Result<String, Failure> {
     let client = client()?;
     let enc = client.encryption();
     set_progress(Some(Progress {
@@ -299,18 +349,21 @@ async fn set_up_inner(password: Option<String>, replace_backup: bool) -> Result<
             .await
             .map_err(|e| sdk_failure(&e))?;
     }
-    enable(&client).await
+    enable(&client, passphrase.as_deref()).await
 }
 
-/// `recovery().enable()`, waiting for the backup upload, with progress.
-async fn enable(client: &Client) -> Result<String, Failure> {
+/// `recovery().enable()`, with progress.
+async fn enable(client: &Client, passphrase: Option<&str>) -> Result<String, Failure> {
     let recovery = client.encryption().recovery();
     tracing::info!("recovery: creating the backup and recovery key");
     // Not waiting for every room key to reach the backup: on an account with
     // a long history that can take minutes (or stall), and the new key must
     // be shown as soon as it exists. The upload goes on in the background;
     // the Key backup row shows its progress.
-    let enable = recovery.enable();
+    let mut enable = recovery.enable();
+    if let Some(passphrase) = passphrase {
+        enable = enable.with_passphrase(passphrase);
+    }
     let mut updates = enable.subscribe_to_progress();
     let reporter = tokio::spawn(async move {
         while let Some(Ok(update)) = updates.next().await {
@@ -359,19 +412,20 @@ pub async fn recover(key_or_phrase: String) -> Result<(), Failure> {
     result
 }
 
-/// A new recovery key; the old one stops working.
-pub async fn change_key() -> Result<String, Failure> {
+/// A new recovery key, which `passphrase` opens too; the old key and
+/// password stop working.
+pub async fn change_key(passphrase: Option<String>) -> Result<String, Failure> {
     let client = client()?;
     set_progress(Some(Progress {
         label: "Creating your new recovery key…",
         percent: None,
     }));
-    let result = client
-        .encryption()
-        .recovery()
-        .reset_key()
-        .await
-        .map_err(|e| recovery_failure(&e));
+    let recovery = client.encryption().recovery();
+    let mut reset = recovery.reset_key();
+    if let Some(passphrase) = passphrase.as_deref() {
+        reset = reset.with_passphrase(passphrase);
+    }
+    let result = reset.await.map_err(|e| recovery_failure(&e));
     set_progress(None);
     bump();
     result
@@ -433,7 +487,7 @@ async fn reset_identity_inner(password: Option<String>) -> Result<String, Failur
         }
     }
     tracing::info!("recovery: identity uploaded");
-    enable(&client).await
+    enable(&client, None).await
 }
 
 // ---------------------------------------------------------------------------
@@ -655,6 +709,22 @@ const BASE58: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwx
 const KEY_PREFIX: [u8; 2] = [0x8b, 0x01];
 /// Prefix, 32 key bytes, parity.
 const KEY_BYTES: usize = 35;
+
+/// A recovery password shorter than this is refused.
+pub const MIN_PASSPHRASE_CHARS: usize = 10;
+
+/// Checks a new recovery password and its confirmation; returns it trimmed
+/// (unlocking trims what is typed too).
+pub fn check_new_passphrase(passphrase: &str, confirm: &str) -> Result<String, String> {
+    let passphrase = passphrase.trim();
+    if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
+        return Err(format!("Use at least {MIN_PASSPHRASE_CHARS} characters"));
+    }
+    if passphrase != confirm.trim() {
+        return Err("The passwords don't match".into());
+    }
+    Ok(passphrase.to_string())
+}
 
 /// What the user typed in the recovery key field.
 #[derive(Clone, Debug, PartialEq)]

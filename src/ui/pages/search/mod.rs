@@ -4,7 +4,7 @@ use freya::prelude::*;
 
 mod empty_search;
 
-use crate::ui::components::{Chip, SearchField, search_app_bar};
+use crate::ui::components::{Chip, SearchField, TextKind, search_app_bar};
 use crate::ui::pages::home::{SearchFilter, SearchResults};
 use crate::utils::{recent_searches, use_app_colors};
 use empty_search::EmptySearch;
@@ -62,6 +62,8 @@ impl Component for SearchPage {
                 SearchField {
                     value: search,
                     placeholder: "Search chats, people, messages",
+                    kind: TextKind::Plain,
+                    wrap: false,
                     on_submit: EventHandler::new(|query: String| recent_searches::add(&query)),
                     dismiss,
                     auto_focus: true,

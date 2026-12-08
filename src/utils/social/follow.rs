@@ -64,7 +64,7 @@ pub async fn follow_requests(room_id: &str) -> Vec<(OwnedUserId, String)> {
 pub async fn answer_request(room_id: &str, user: &UserId, accept: bool) -> Result<(), String> {
     let room = crate::utils::matrix::get_room(room_id).ok_or("Profile not found")?;
     let result = if accept {
-        room.invite_user_by_id(user).await
+        crate::utils::members::invite(&room, user).await
     } else {
         room.kick_user(user, None).await
     };

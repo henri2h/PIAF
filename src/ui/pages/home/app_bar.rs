@@ -180,10 +180,15 @@ fn use_search_key(mut search_open: State<bool>, search_a11y: AccessibilityId) {
     });
 }
 
-/// The pages the desktop home bar opens: Feed, Bookmarks, Reactions.
+/// The pages the desktop home bar opens: Feed, Notes, Bookmarks, Reactions.
 fn desktop_pages(c: crate::utils::const_values::AppColors) -> impl Iterator<Item = Element> {
     [
         (freya_icons::lucide::rss(), "Feed", crate::Route::FeedPage),
+        (
+            freya_icons::lucide::notebook_pen(),
+            "Notes",
+            crate::Route::NotesPage,
+        ),
         (
             freya_icons::lucide::bookmark(),
             "Bookmarks",

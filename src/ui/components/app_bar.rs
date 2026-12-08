@@ -97,8 +97,8 @@ pub fn use_app_bar_tint(scroll: ScrollController) {
     let mut tint = use_state(|| false);
     use_provide_context(|| AppBarTint(tint));
     use_side_effect(move || {
-        let (_, y): (i32, i32) = scroll.into();
-        let scrolled_under = y < -1;
+        let (_, y): (f64, f64) = scroll.into();
+        let scrolled_under = y > 1.;
         if *tint.peek() != scrolled_under {
             tint.set(scrolled_under);
         }

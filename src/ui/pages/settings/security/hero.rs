@@ -96,6 +96,7 @@ pub(super) fn hero_card(s: &Status, c: AppColors, on_action: EventHandler<Action
         ),
     };
 
+    let use_key = "Use recovery key or password";
     let mut actions: Vec<(&'static str, Action)> = Vec::new();
     match hero {
         Hero::Secure => {}
@@ -107,7 +108,7 @@ pub(super) fn hero_card(s: &Status, c: AppColors, on_action: EventHandler<Action
                 actions.push(("Verify with another device", Action::VerifyThisSession));
             }
             if with_key {
-                actions.push(("Use recovery key", Action::EnterKey));
+                actions.push((use_key, Action::EnterKey));
             }
             // Always offered: a verified session may be listed yet out of
             // reach (lost, signed out elsewhere), and the key forgotten.
@@ -118,7 +119,7 @@ pub(super) fn hero_card(s: &Status, c: AppColors, on_action: EventHandler<Action
             });
         }
         Hero::SetUp => actions.push(("Set up recovery", Action::SetUp)),
-        Hero::Finish => actions.push(("Use recovery key", Action::EnterKey)),
+        Hero::Finish => actions.push((use_key, Action::EnterKey)),
     }
 
     let (r, g, b) = tone;
@@ -193,6 +194,7 @@ mod tests {
     fn status(recovery: RecoveryState, session: VerificationState, has_identity: bool) -> Status {
         Status {
             recovery,
+            has_passphrase: false,
             backup: Backup::UpToDate,
             session,
             has_identity,

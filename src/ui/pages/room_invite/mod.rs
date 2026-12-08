@@ -69,7 +69,13 @@ impl Component for RoomInvite {
                     let mut failed = vec![];
                     for user in users {
                         let ok = match matrix_sdk::ruma::UserId::parse(&user.user_id) {
-                            Ok(id) => room.invite_user_by_id(&id).await.is_ok(),
+                            Ok(id) => match crate::utils::members::invite(&room, &id).await {
+                                Ok(()) => true,
+                                Err(e) => {
+                                    tracing::warn!("invite failed: {e}");
+                                    false
+                                }
+                            },
                             Err(_) => false,
                         };
                         if !ok {

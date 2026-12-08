@@ -10,6 +10,7 @@ use crate::ui::pages::{
     mailbox::{ArchivedPage, LowPriorityPage, RecontactPage},
     more::MorePage,
     new_chat::{NewChat, NewGroup, NewGroupConfig, PendingDm, PendingGroup},
+    notes::{NotePage, NotesPage},
     profile::{CreateProfilePage, EditProfilePage, ProfilePage},
     reactions::ReactionsPage,
     room::RoomPage,
@@ -88,6 +89,11 @@ pub enum Route {
         CreateProfilePage,
         #[route("/profile/:room_id/edit")]
         EditProfilePage { room_id: String },
+        /// Android "Notes" tab (desktop: the home bar's notes button) and a note.
+        #[route("/notes")]
+        NotesPage,
+        #[route("/notes/:room_id")]
+        NotePage { room_id: String },
         /// Android "Spaces" tab and a space's rooms.
         #[route("/spaces")]
         SpacesPage,

@@ -55,6 +55,7 @@ impl Component for NavBar {
                 | Route::CreateProfilePage
                 | Route::EditProfilePage { .. }
         );
+        let in_notes = matches!(current, Route::NotePage { .. });
         let tab = |route: Route,
                    label: &'static str,
                    icon: fn() -> bytes::Bytes,
@@ -64,7 +65,8 @@ impl Component for NavBar {
             let active = on_root
                 || sub.contains(&current)
                 || (route == Route::SpacesPage && in_space)
-                || (route == Route::FeedPage && in_feed);
+                || (route == Route::FeedPage && in_feed)
+                || (route == Route::NotesPage && in_notes);
             nav_tab(c, route, label, icon(), active, on_root, badge)
         };
 
@@ -90,6 +92,7 @@ impl Component for NavBar {
                 &[],
                 space_unread,
             ))
+            .child(tab(Route::NotesPage, "Notes", lucide::notebook_pen, &[], 0))
             .child(tab(
                 Route::MorePage,
                 "More",

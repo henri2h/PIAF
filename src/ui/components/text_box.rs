@@ -1,6 +1,6 @@
 use freya::prelude::*;
 
-use super::SearchField;
+use super::{SearchField, TextKind};
 use crate::utils::use_app_colors;
 
 /// A filled one-line text field (forms; with the search icon, `SearchBox`).
@@ -11,6 +11,7 @@ use crate::utils::use_app_colors;
 pub struct TextBox {
     pub value: State<String>,
     pub placeholder: &'static str,
+    pub kind: TextKind,
     pub auto_focus: bool,
     /// Before the text.
     pub icon: Option<Bytes>,
@@ -31,6 +32,11 @@ impl Component for TextBox {
         if !cfg!(target_os = "android") {
             let mut input = Input::new(self.value)
                 .placeholder(self.placeholder)
+                .mode(if self.kind == TextKind::Secret {
+                    InputMode::Hidden('•')
+                } else {
+                    InputMode::Shown
+                })
                 .width(Size::fill())
                 .auto_focus(self.auto_focus)
                 .theme_colors(InputColorsThemePartial {
@@ -55,17 +61,20 @@ impl Component for TextBox {
         rect()
             .horizontal()
             .width(Size::fill())
-            .height(Size::px(44.))
+            // Long text wraps: the field grows (a recovery key, a password).
+            .min_height(Size::px(44.))
+            .padding(Gaps::new(10., 2., 10., 12.))
             .content(Content::Flex)
             .cross_align(Alignment::Center)
             .corner_radius(8.)
             .background(c.surface_container)
-            .padding(Gaps::new(0., 2., 0., 12.))
             .spacing(10.)
             .maybe_child(icon)
             .child(SearchField {
                 value: self.value,
                 placeholder: self.placeholder,
+                kind: self.kind,
+                wrap: true,
                 on_submit: self
                     .on_submit
                     .clone()

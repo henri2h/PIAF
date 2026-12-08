@@ -31,7 +31,7 @@ use crate::utils::matrix::my_user_id;
 use crate::utils::{format_date_key, format_date_label};
 
 /// Load older messages once scrolled within this distance of the top.
-const LOAD_MORE_THRESHOLD_PX: i32 = 400;
+const LOAD_MORE_THRESHOLD_PX: f64 = 400.;
 /// Within this distance of the end, the latest message counts as seen.
 pub(super) const AT_END_PX: f32 = 32.;
 /// A message scrolled to (search, reply) is highlighted this long.
@@ -81,7 +81,7 @@ impl Component for TimelineView {
             let tl = tl.clone();
             use_hook(|| {
                 watch_focus_events(self.room_id.clone(), move |eid| {
-                    let from = scroll_controller.distance_from_end();
+                    let from = scroll_controller.distance_from_end() as f32;
                     if from >= AT_END_PX {
                         return_to.set(Some(from));
                     }
@@ -147,8 +147,8 @@ impl Component for TimelineView {
         {
             let tl = tl.clone();
             use_side_effect(move || {
-                let (_, y) = Into::<(i32, i32)>::into(scroll_controller);
-                if y >= -LOAD_MORE_THRESHOLD_PX {
+                let (_, y) = Into::<(f64, f64)>::into(scroll_controller);
+                if y <= LOAD_MORE_THRESHOLD_PX {
                     tl.request_page();
                 }
             });
@@ -325,10 +325,10 @@ fn use_room_keys(
             return;
         }
         let viewport = *viewport_height.peek();
-        // Positions are measured from the top: newest content is at -max.
+        // Positions are measured from the top: newest content is at max.
         let max = (*content_height.peek() - viewport).max(0.);
-        let (_, y) = Into::<(i32, i32)>::into(scroll);
-        let by = |dy: f32| (y as f32 - dy).clamp(-max, 0.) as i32;
+        let (_, y) = Into::<(f64, f64)>::into(scroll);
+        let by = |dy: f32| f64::from((y as f32 + dy).clamp(0., max));
         match command {
             KeyCommand::Down => {
                 scroll.scroll_to_y(by(LINE_PX));
@@ -343,7 +343,7 @@ fn use_room_keys(
                 scroll.scroll_to_y(by(-viewport / 2.));
             }
             KeyCommand::Top => {
-                scroll.scroll_to_y(0);
+                scroll.scroll_to_y(0.);
             }
             KeyCommand::Bottom => scroll.scroll_to(ScrollPosition::End, Direction::Vertical),
             KeyCommand::FocusComposer => *compose_focus.write() += 1,
@@ -390,7 +390,7 @@ fn scroll_to_pending_focus(
             pending_focus.set(None);
             // The view's top `margin` above the row's top.
             let distance = top + focus.margin - viewport;
-            scroll_controller.scroll_to_distance_from_end(distance, focus.flash);
+            scroll_controller.scroll_to_distance_from_end(f64::from(distance), focus.flash);
             if !focus.flash {
                 return;
             }

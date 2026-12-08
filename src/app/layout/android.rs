@@ -77,6 +77,7 @@ impl Component for Layout {
                     | Route::ProfilePage { .. }
                     | Route::CreateProfilePage
                     | Route::EditProfilePage { .. }
+                    | Route::NotePage { .. }
                     | Route::NewGroup
                     | Route::NewGroupConfig
             );

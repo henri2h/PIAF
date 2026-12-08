@@ -157,7 +157,7 @@ impl RoomAppBar {
                 freya_icons::lucide::copy(),
                 "Copy",
                 Box::new(move || {
-                    let _ = Clipboard::set(message_ops::items_text(&picked(&ids)));
+                    Clipboard::set_text_deferred(message_ops::items_text(&picked(&ids)));
                     notice.set(Some("Copied".to_string()));
                     selection.set(None);
                 }),

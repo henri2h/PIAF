@@ -45,9 +45,9 @@ impl Component for SearchResults {
         let on_scroll = self.on_scroll;
         // Scrolling the results by hand: the keyboard has done its job.
         use_side_effect(move || {
-            let (_, y): (i32, i32) = scroll.into();
+            let (_, y): (f64, f64) = scroll.into();
             if let Some(mut dismiss) = on_scroll
-                && y < -8
+                && y > 8.
                 && !*dismiss.peek()
             {
                 dismiss.set(true);

@@ -7,7 +7,7 @@ use freya::prelude::*;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::navigation::{Back, use_back_handler};
-use crate::ui::components::{IconButton, TextBox, adaptive_sheet, dialog_button};
+use crate::ui::components::{IconButton, TextBox, TextKind, adaptive_sheet, dialog_button};
 use crate::utils::const_values::AppColors;
 use crate::utils::polls::{MAX_ANSWERS, MIN_ANSWERS, can_create};
 use crate::utils::use_app_colors;
@@ -153,6 +153,7 @@ impl Component for PollForm {
             .child(TextBox {
                 value: question,
                 placeholder: "Ask something",
+                kind: TextKind::Plain,
                 auto_focus: !cfg!(target_os = "android"),
                 icon: None,
                 on_submit: None,
@@ -223,6 +224,7 @@ impl Component for AnswerField {
             .child(rect().width(Size::flex(1.)).child(TextBox {
                 value: text,
                 placeholder,
+                kind: TextKind::Plain,
                 auto_focus: false,
                 icon: None,
                 on_submit: None,

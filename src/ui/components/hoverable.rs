@@ -58,8 +58,10 @@ impl Component for Hoverable {
             .maybe_child((tint > 0.).then(|| {
                 rect()
                     .position(Position::new_absolute().top(0.).left(0.))
-                    .width(Size::fill())
-                    .height(Size::fill())
+                    // Not `fill`: an absolute child gets only the space its
+                    // siblings leave (here a strip under `child`).
+                    .width(Size::percent(100.))
+                    .height(Size::percent(100.))
                     .corner_radius(self.corner_radius)
                     .background((r, g, b, (20. * tint) as u8))
                     .interactive(false)

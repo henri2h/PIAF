@@ -14,7 +14,12 @@ use crate::app::keys::{
 };
 use crate::app::state::{ACTIVE_ROOM_RX, WIDE_MODE};
 use crate::app::theme::effective_theme;
-use crate::ui::pages::{home::HomePage, room::RoomPage, room_settings::RoomSettings};
+use crate::ui::pages::{
+    home::HomePage,
+    notes::{NotePage, NotesPage},
+    room::RoomPage,
+    room_settings::RoomSettings,
+};
 use crate::utils::const_values::AppColors;
 use crate::utils::{use_app_colors, use_watch};
 
@@ -98,7 +103,41 @@ impl Component for Layout {
                         | Route::RoomInvite { .. }
                 );
 
-        let body = if let Some(rid) = settings_room {
+        // Notes, wide: the list on the left, the open note on the right.
+        let notes_split = is_wide && matches!(route, Route::NotesPage | Route::NotePage { .. });
+
+        let body = if notes_split {
+            let note = match &route {
+                Route::NotePage { room_id } => rect()
+                    .key(format!("note-{room_id}"))
+                    .expanded()
+                    .child(NotePage {
+                        room_id: room_id.clone(),
+                    })
+                    .into_element(),
+                _ => crate::ui::components::empty_state(
+                    freya_icons::lucide::notebook_pen(),
+                    "Select a note",
+                    Some("Or start a new one with the + button"),
+                    c,
+                )
+                .into_element(),
+            };
+            rect()
+                .horizontal()
+                .expanded()
+                .content(Content::Flex)
+                .child(side_panel(NotesPage {}))
+                .child(divider(c))
+                .child(
+                    rect()
+                        .width(Size::flex(1.0))
+                        .height(Size::fill())
+                        .background(c.surface)
+                        .child(note),
+                )
+                .into_element()
+        } else if let Some(rid) = settings_room {
             rect()
                 .horizontal()
                 .expanded()

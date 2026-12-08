@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 
-use crate::ui::components::{SearchField, empty_state, loading_state, search_app_bar};
+use crate::ui::components::{SearchField, TextKind, empty_state, loading_state, search_app_bar};
 use crate::utils::debounced_search::{Ticket, use_debounced_search};
 use crate::utils::room_search::{self, Hit};
 use crate::utils::{on_tokio, use_app_colors};
@@ -128,6 +128,8 @@ impl Component for RoomSearch {
                 SearchField {
                     value: query,
                     placeholder: "Search messages",
+                    kind: TextKind::Plain,
+                    wrap: false,
                     on_submit: EventHandler::new(move |text: String| run_now(text)),
                     dismiss,
                     auto_focus: true,

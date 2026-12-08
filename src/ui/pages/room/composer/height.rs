@@ -72,8 +72,8 @@ fn scroll_cursor_into_view(
     content: f32,
     viewport: f32,
 ) {
-    let (_, y) = Into::<(i32, i32)>::into(scroll);
-    let view_top = -y as f32;
+    let (_, y) = Into::<(f64, f64)>::into(scroll);
+    let view_top = y as f32;
     // A row taller than the viewport shows its top.
     let bottom = bottom.min(top + viewport);
     let target = if top < view_top {
@@ -83,8 +83,8 @@ fn scroll_cursor_into_view(
     } else {
         view_top
     };
-    let target = -(target.clamp(0., (content - viewport).max(0.)) as i32);
-    if target != y {
+    let target = f64::from(target.clamp(0., (content - viewport).max(0.)));
+    if (target - y).abs() > 0.5 {
         scroll.scroll_to_y(target);
     }
 }

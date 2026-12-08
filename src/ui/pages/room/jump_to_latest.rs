@@ -17,9 +17,9 @@ fn shown(distance: f32, viewport: f32) -> bool {
 
 /// Distance in px between the view and the timeline's end.
 pub(super) fn distance_to_end(scroll: ScrollController, content: f32, viewport: f32) -> f32 {
-    let (_, y) = Into::<(i32, i32)>::into(scroll);
+    let (_, y) = Into::<(f64, f64)>::into(scroll);
     let max = (content - viewport).max(0.);
-    max + y as f32
+    max - y as f32
 }
 
 /// Round button over the timeline's corner while scrolled up, with how many

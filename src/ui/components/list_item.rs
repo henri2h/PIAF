@@ -15,6 +15,7 @@ pub struct ListItem {
     trailing: Option<Element>,
     chevron: bool,
     destructive: bool,
+    height: Size,
     on_press: Option<EventHandler<()>>,
 }
 
@@ -33,8 +34,17 @@ impl ListItem {
             trailing: None,
             chevron: false,
             destructive: false,
+            height: Size::auto(),
             on_press: None,
         }
+    }
+
+    /// The row's height (default: its content's). A row in a fixed-size slot
+    /// (a virtual list's) takes `Size::fill()`, so its hover and press cover
+    /// the whole slot; the content stays centered.
+    pub fn height(mut self, height: Size) -> Self {
+        self.height = height;
+        self
     }
 
     /// Small label after the headline, e.g. "Admin".
@@ -96,6 +106,7 @@ impl PartialEq for ListItem {
             && self.trailing == other.trailing
             && self.chevron == other.chevron
             && self.destructive == other.destructive
+            && self.height == other.height
             && self.on_press.is_some() == other.on_press.is_some()
     }
 }
@@ -144,6 +155,7 @@ impl Component for ListItem {
         let row = rect()
             .horizontal()
             .width(Size::fill())
+            .height(self.height.clone())
             .content(Content::Flex)
             .padding(Gaps::new(10., 16., 10., 16.))
             .spacing(12.)
@@ -158,10 +170,11 @@ impl Component for ListItem {
                     .height(Size::px(20.))
             }));
         match self.on_press.clone() {
-            Some(on_press) => {
-                row.on_press(move |_| on_press.call(()))
-                    .hoverable(Size::fill(), Size::auto(), 0.)
-            }
+            Some(on_press) => row.on_press(move |_| on_press.call(())).hoverable(
+                Size::fill(),
+                self.height.clone(),
+                0.,
+            ),
             None => row.into_element(),
         }
     }

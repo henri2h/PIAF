@@ -128,7 +128,7 @@ impl Component for MediaGrid {
 
         // The bubble shows while the grid moves, and a moment after.
         use_side_effect(move || {
-            let _ = Into::<(i32, i32)>::into(scroll);
+            let _ = Into::<(f64, f64)>::into(scroll);
             if first_run.replace(false) {
                 return;
             }
@@ -169,7 +169,7 @@ impl Component for MediaGrid {
             if let Some(y) = target {
                 let mut scroll = scroll;
                 scroll.stop();
-                scroll.scroll_to_y(-(y as i32));
+                scroll.scroll_to_y(f64::from(y));
             }
         };
         let wheel = EventHandler::new(move |e: Event<WheelEventData>| {
@@ -257,7 +257,7 @@ impl Component for MediaGrid {
             on_drag: EventHandler::new(move |fraction: f32| {
                 let mut scroll = scroll;
                 scroll.stop();
-                scroll.scroll_to_y(-((fraction * scrollable) as i32));
+                scroll.scroll_to_y(f64::from(fraction * scrollable));
             }),
         };
 
@@ -273,7 +273,7 @@ impl Component for MediaGrid {
                     if let Some(y) = offset_of_date(&jump_rows, cell_size, &prefix) {
                         let mut scroll = scroll;
                         scroll.stop();
-                        scroll.scroll_to_y(-(y as i32));
+                        scroll.scroll_to_y(f64::from(y));
                     }
                 }),
                 on_load_more: EventHandler::new(move |_| media.load_more(MediaKind::Image)),
@@ -354,10 +354,8 @@ impl Component for MediaGrid {
 /// while the view animates towards it, so the window must follow the animated
 /// position, or rows still on screen are dropped.
 fn rendered_scroll(scroll: ScrollController) -> f32 {
-    let (x, y) = Into::<(i32, i32)>::into(scroll);
-    -scroll
-        .animated_position(freya::torin::geometry::Point2D::new(x as f32, y as f32))
-        .y
+    let (x, y) = Into::<(f64, f64)>::into(scroll);
+    scroll.animated_position(ScrollPoint::new(x, y)).y as f32
 }
 
 fn render_row(
@@ -441,8 +439,8 @@ mod tests {
         fn app() -> impl IntoElement {
             use_init_theme(light_theme);
             let scroll = use_scroll_controller(ScrollConfig::default);
-            let (_, y) = Into::<(i32, i32)>::into(scroll);
-            SEEN.with(|s| s.borrow_mut().push((-y as f32, rendered_scroll(scroll))));
+            let (_, y) = Into::<(f64, f64)>::into(scroll);
+            SEEN.with(|s| s.borrow_mut().push((y as f32, rendered_scroll(scroll))));
             ScrollView::new_controlled(scroll)
                 .width(Size::fill())
                 .height(Size::fill())
@@ -452,7 +450,12 @@ mod tests {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let test = {
                 let _guard = runtime.enter();
-                let (mut test, _) = TestingRunner::new(app, Size2D::new(400., 800.), |_| {}, 1.0);
+                let (mut test, _) = TestingRunner::new(
+                    app,
+                    Size2D::new(400., 800.),
+                    |runner| runner.provide_root_context(|| TargetPlatform::Android),
+                    1.0,
+                );
                 test.sync_and_update();
                 test
             };
@@ -511,7 +514,12 @@ mod tests {
         }
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _guard = runtime.enter();
-        let (mut test, _) = TestingRunner::new(app, Size2D::new(400., 800.), |_| {}, 1.0);
+        let (mut test, _) = TestingRunner::new(
+            app,
+            Size2D::new(400., 800.),
+            |runner| runner.provide_root_context(|| TargetPlatform::Android),
+            1.0,
+        );
         test.sync_and_update();
         let mut worst = 0f32;
         let mut check = |test: &TestingRunner| {

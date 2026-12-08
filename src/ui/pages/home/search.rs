@@ -95,6 +95,7 @@ pub fn search_rooms_local(client: &Client, query: &str, limit: usize) -> Vec<Roo
     let ql = query.to_lowercase();
     let mut all_rooms = client.joined_rooms();
     all_rooms.extend(client.invited_rooms());
+    all_rooms.retain(|room| !crate::utils::notes::is_note(room));
     crate::utils::room_list::sort_rooms_by_recency(&mut all_rooms);
     all_rooms
         .into_iter()

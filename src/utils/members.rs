@@ -1,7 +1,12 @@
-//! Room members as shown in member lists.
+//! Room members as shown in member lists, and inviting.
 
 use matrix_sdk::Room;
 use matrix_sdk::RoomMemberships;
+use matrix_sdk::ruma::UserId;
+use matrix_sdk::ruma::api::client::membership::invite_user::{
+    self,
+    v3::{InvitationRecipient, InviteUserId},
+};
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 
 use crate::utils::avatars::AvatarSource;
@@ -30,6 +35,30 @@ impl MemberItem {
         let query = query.to_lowercase();
         self.display_name.to_lowercase().contains(&query)
             || self.user_id.to_lowercase().contains(&query)
+    }
+}
+
+/// Invites `user` to `room`: always use this, never `Room::invite_user_by_id`
+/// alone. That first shares the room's key history with them (the client's
+/// `with_enable_share_history_on_invite`), which needs this session
+/// cross-signed: from an unverified one it fails before the invite is even
+/// sent. Then the invite goes without the history: they read from their join
+/// on (a note sends them a snapshot when they join). The server's own refusals
+/// (`Http` errors) are returned as they are.
+pub async fn invite(room: &Room, user: &UserId) -> matrix_sdk::Result<()> {
+    match room.invite_user_by_id(user).await {
+        Err(e) if !matches!(e, matrix_sdk::Error::Http(_)) => {
+            tracing::warn!("invite: room history not shared ({e}), inviting without it");
+            let recipient = InvitationRecipient::UserId(InviteUserId::new(user.to_owned()));
+            room.client()
+                .send(invite_user::v3::Request::new(
+                    room.room_id().to_owned(),
+                    recipient,
+                ))
+                .await?;
+            Ok(())
+        }
+        result => result,
     }
 }
 

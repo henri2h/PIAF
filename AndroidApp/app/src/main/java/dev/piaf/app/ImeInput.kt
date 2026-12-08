@@ -28,6 +28,10 @@ class ImeInputView(context: Context) : View(context) {
     var generation = 0
     /** Editing the search field: one line, the action key searches. */
     var search = false
+    /** A password (one line too): no suggestions, nothing learnt. */
+    var password = false
+    /** A code typed as shown (recovery key): visible, no suggestions or autocorrect. */
+    var code = false
 
     init {
         // Focusable only while shown (see ImeBridge.show / hide): otherwise
@@ -44,7 +48,19 @@ class ImeInputView(context: Context) : View(context) {
     override fun onCheckIsTextEditor() = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        if (search) {
+        if (password) {
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or
+                EditorInfo.IME_ACTION_DONE or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        } else if (code) {
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or
+                EditorInfo.IME_ACTION_DONE or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        } else if (search) {
             outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_SEARCH
         } else {
@@ -204,11 +220,16 @@ object ImeBridge {
         }
     }
 
-    /** A field (composer, search) got focus: show the keyboard on its text. */
+    /**
+     * A field got focus: show the keyboard on its text. `kind`: 0 composer,
+     * 1 search, 2 password, 3 code (one line like search).
+     */
     @JvmStatic
-    fun show(text: String, cursor: Int, search: Boolean) = post { v, imm ->
+    fun show(text: String, cursor: Int, kind: Int) = post { v, imm ->
         v.generation++
-        v.search = search
+        v.search = kind != 0
+        v.password = kind == 2
+        v.code = kind == 3
         v.setState(text, cursor)
         v.setEditable(true)
         v.requestFocus()
@@ -235,6 +256,17 @@ object ImeBridge {
         // Not focusable first: a plain clearFocus would hand focus straight back.
         v.setEditable(false)
         v.clearFocus()
+    }
+
+    /**
+     * Closes the keyboard: its fields went away with a sheet, and Freya, which
+     * hides it once no field is focused, doesn't see them lose focus.
+     */
+    @JvmStatic
+    fun dismiss() = post { v, imm ->
+        v.setEditable(false)
+        v.clearFocus()
+        imm.hideSoftInputFromWindow(v.windowToken, 0)
     }
 
     /** The composer's text or cursor changed outside the keyboard. */

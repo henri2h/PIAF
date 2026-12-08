@@ -130,6 +130,7 @@ async fn receive(
     room_id: String,
     mode: TimelineMode,
 ) {
+    let mut marker = MarkerPin::default();
     if let Ok(init) = events.init.await {
         st.room_name.set(init.name);
         st.is_dm.set(init.is_dm);
@@ -149,8 +150,9 @@ async fn receive(
                 })
                 .or_else(|| read_marker_focus(&init.items, init.has_unread)),
         };
+        let searching = is_marker_search(focus.as_ref());
         st.pending_focus.set(focus);
-        st.messages.set(init.items);
+        st.messages.set(marker.apply(init.items, searching));
     }
     st.loading.set(false);
     st.auto_fill.set(true);
@@ -173,6 +175,8 @@ async fn receive(
             }
             update = events.updates.recv() => {
                 let Some(msgs) = update else { break; };
+                let searching = is_marker_search(st.pending_focus.peek().as_ref());
+                let msgs = marker.apply(msgs, searching);
                 let shrunk = msgs.len() < st.messages.peek().len();
                 st.messages.set(msgs);
                 // `paginating` ends with the page's own message, not with an
@@ -201,6 +205,60 @@ async fn receive(
     }
     // The task ended: no page is coming.
     st.paginating.set(false);
+}
+
+fn is_marker_search(focus: Option<&PendingFocus>) -> bool {
+    focus.is_some_and(|f| f.key == READ_MARKER_KEY)
+}
+
+/// Keeps the "New messages" line where it was when the room opened. The SDK
+/// moves its marker with the fully-read marker: each message arriving while
+/// the room is read would show it above that message until the receipt
+/// moves it to the end again (a row appearing and vanishing).
+#[derive(Default)]
+struct MarkerPin {
+    decided: bool,
+    /// The row key of the item before the line (`None`: first row) and the
+    /// SDK's marker item, reused so its row key stays the same.
+    pin: Option<(Option<String>, Arc<TimelineItem>)>,
+}
+
+impl MarkerPin {
+    /// `searching`: the marker is still being looked for in older pages.
+    fn apply(
+        &mut self,
+        mut items: Vec<Arc<TimelineItem>>,
+        searching: bool,
+    ) -> Vec<Arc<TimelineItem>> {
+        let is_marker = |item: &Arc<TimelineItem>| {
+            matches!(item.as_virtual(), Some(VirtualTimelineItem::ReadMarker))
+        };
+        if !self.decided {
+            match items.iter().position(is_marker) {
+                // After the last message: nothing is new.
+                Some(idx) if idx + 1 < items.len() => {
+                    let after = idx.checked_sub(1).map(|prev| row_key(&items[prev]));
+                    self.pin = Some((after, items[idx].clone()));
+                    self.decided = true;
+                }
+                _ => self.decided = !searching,
+            }
+            if !self.decided {
+                return items;
+            }
+        }
+        items.retain(|item| !is_marker(item));
+        if let Some((after, item)) = &self.pin {
+            let at = match after {
+                None => Some(0),
+                Some(key) => items.iter().position(|i| &row_key(i) == key).map(|i| i + 1),
+            };
+            if let Some(at) = at {
+                items.insert(at, item.clone());
+            }
+        }
+        items
+    }
 }
 
 /// Where to open a live timeline: its read marker when it has one above the

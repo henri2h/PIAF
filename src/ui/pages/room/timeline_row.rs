@@ -34,7 +34,7 @@ impl Component for TimelineRow {
                 let previous = heights.peek().get(&key).copied();
                 if previous != Some(h) {
                     if let (None, Some(mut scroll)) = (previous, follow) {
-                        scroll.content_added_at_end(h, AT_END_PX);
+                        scroll.content_added_at_end(f64::from(h), f64::from(AT_END_PX));
                     }
                     heights.write().insert(key.clone(), h);
                 }

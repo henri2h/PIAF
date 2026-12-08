@@ -14,10 +14,12 @@ pub mod ime;
 pub mod ime_edit;
 pub mod insets;
 pub mod links;
+pub mod markdown_edit;
 pub mod matrix;
 pub mod media;
 pub mod members;
 pub mod mentions;
+pub mod notes;
 #[cfg(not(target_os = "android"))]
 pub mod notifications;
 pub mod polls;

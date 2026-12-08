@@ -208,7 +208,7 @@ mod tests {
     use std::time::Duration;
 
     use freya::prelude::*;
-    use freya_testing::prelude::launch_test;
+    use freya_testing::prelude::{TestingRunner, launch_test};
 
     use super::{SwipeBounds, use_swipe};
 
@@ -316,7 +316,13 @@ mod tests {
     /// lift, and the row must not stay half swiped.
     #[test]
     fn swipe_during_a_fling_springs_back() {
-        let mut test = launch_test(scrolled_app);
+        // Touch drags fling on Android only.
+        let (mut test, _) = TestingRunner::new(
+            scrolled_app,
+            Size2D::new(500., 500.),
+            |runner| runner.provide_root_context(|| TargetPlatform::Android),
+            1.0,
+        );
         test.sync_and_update();
         // A quick upward flick sets the list flinging.
         test.press_touch((150., 380.));

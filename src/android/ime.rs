@@ -110,8 +110,8 @@ pub extern "C" fn Java_dev_piaf_app_ImeBridge_nativeImeAction(_env: JNIEnv, _cla
 enum BridgeArgs<'a> {
     None,
     Text(&'a str, usize),
-    /// `show`: text, cursor and whether it's the search field.
-    Show(&'a str, usize, bool),
+    /// `show`: text, cursor and the field's kind (0 composer, 1 search, 2 password, 3 code).
+    Show(&'a str, usize, i32),
 }
 
 /// Calls `ImeBridge.<method>`; logged on failure.
@@ -131,16 +131,16 @@ fn call_bridge(method: &str, args: BridgeArgs) {
                     &[JValue::Object(&text), JValue::Int(cursor as jint)],
                 )?;
             }
-            BridgeArgs::Show(text, cursor, search) => {
+            BridgeArgs::Show(text, cursor, kind) => {
                 let text = env.new_string(text)?;
                 env.call_static_method(
                     &class,
                     method,
-                    "(Ljava/lang/String;IZ)V",
+                    "(Ljava/lang/String;II)V",
                     &[
                         JValue::Object(&text),
                         JValue::Int(cursor as jint),
-                        JValue::Bool(search.into()),
+                        JValue::Int(kind),
                     ],
                 )?;
             }
@@ -165,7 +165,16 @@ pub fn show(text: &str, cursor: usize, kind: ImeKind) -> u64 {
     let owner = OWNER.fetch_add(1, Ordering::Relaxed) + 1;
     call_bridge(
         "show",
-        BridgeArgs::Show(text, cursor, kind == ImeKind::Search),
+        BridgeArgs::Show(
+            text,
+            cursor,
+            match kind {
+                ImeKind::Composer => 0,
+                ImeKind::Search => 1,
+                ImeKind::Password => 2,
+                ImeKind::Code => 3,
+            },
+        ),
     );
     owner
 }
@@ -176,6 +185,12 @@ pub fn hide(owner: u64) {
     if OWNER.load(Ordering::Relaxed) == owner {
         call_bridge("hide", BridgeArgs::None);
     }
+}
+
+/// Closes the keyboard, whoever shows it: for fields that go away with
+/// what holds them (a sheet), which Freya doesn't see lose focus.
+pub fn dismiss() {
+    call_bridge("dismiss", BridgeArgs::None);
 }
 
 /// The focused field was tapped: the keyboard comes back if Android hid it.

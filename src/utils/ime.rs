@@ -7,6 +7,10 @@ pub enum ImeKind {
     Composer,
     /// Single line; the action key searches.
     Search,
+    /// Single line, a password: no suggestions, nothing learnt; the action key submits.
+    Password,
+    /// Single line, typed as shown (a recovery key): no suggestions or autocorrect.
+    Code,
 }
 
 /// What the keyboard did to the field's text.
@@ -40,7 +44,7 @@ impl ImeEvent {
 }
 
 #[cfg(target_os = "android")]
-pub use crate::android::ime::{drain, events, hide, reshow, show, sync};
+pub use crate::android::ime::{dismiss, drain, events, hide, reshow, show, sync};
 
 #[cfg(not(target_os = "android"))]
 mod desktop {
@@ -57,6 +61,7 @@ mod desktop {
     }
     pub fn hide(_owner: u64) {}
     pub fn reshow() {}
+    pub fn dismiss() {}
     pub fn sync(_text: &str, _cursor: usize) {}
 }
 #[cfg(not(target_os = "android"))]

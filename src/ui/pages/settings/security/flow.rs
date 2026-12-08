@@ -3,9 +3,9 @@ use freya_icons::lucide;
 use freya_material_design::prelude::ButtonRippleExt;
 
 use super::key_box::KeyBox;
-use super::password_dialog::PasswordDialog;
+use super::password_dialog::{PasswordDialog, secret_field};
 use crate::ui::components::TextBox;
-use crate::ui::components::{TopAppBar, confirm_dialog, primary_button};
+use crate::ui::components::{TextKind, TopAppBar, confirm_dialog, primary_button};
 use crate::utils::const_values::AppColors;
 use crate::utils::haptics::{self, Haptic};
 use crate::utils::recovery::{self, Failure, KeyInput};
@@ -15,8 +15,9 @@ use crate::utils::{on_tokio, use_app_colors, use_watch};
 pub(super) enum FlowKind {
     SetUp,
     EnterKey,
-    /// Confirmed on the page already.
     ChangeKey,
+    /// A new key that a recovery password opens too.
+    SetPassword,
     /// Confirmed on the page already.
     ResetIdentity,
 }
@@ -24,6 +25,10 @@ pub(super) enum FlowKind {
 #[derive(Clone, PartialEq)]
 enum Step {
     Intro,
+    /// Choosing a recovery password; `error`: why the last one was refused.
+    NewPassword {
+        error: Option<String>,
+    },
     Working,
     /// The server wants the password; `error`: the last one was refused.
     Password {
@@ -40,6 +45,8 @@ enum Step {
 #[derive(PartialEq)]
 pub(super) struct RecoveryFlow {
     pub kind: FlowKind,
+    /// The account's recovery opens with a recovery password too.
+    pub has_passphrase: bool,
     pub on_close: EventHandler<()>,
 }
 
@@ -47,29 +54,44 @@ impl Component for RecoveryFlow {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
         let kind = self.kind;
+        let has_passphrase = self.has_passphrase;
         let mut step = use_state(|| match kind {
-            FlowKind::SetUp | FlowKind::EnterKey => Step::Intro,
-            FlowKind::ChangeKey | FlowKind::ResetIdentity => Step::Working,
+            FlowKind::SetUp | FlowKind::EnterKey | FlowKind::ChangeKey => Step::Intro,
+            FlowKind::SetPassword => Step::NewPassword { error: None },
+            FlowKind::ResetIdentity => Step::Working,
         });
         let mut saved = use_state(|| false);
         let mut leave_confirm = use_state(|| false);
         let key_input = use_state(String::new);
         let mut key_error: State<Option<String>> = use_state(|| None);
+        // Unlocking: with the recovery password rather than the key.
+        let mut unlock_with_password = use_state(|| has_passphrase);
+        let unlock_password = use_state(String::new);
+        // The recovery password the new key gets (set up, change).
+        let mut passphrase: State<Option<String>> = use_state(|| None);
+        let new_password = use_state(String::new);
+        let new_password_again = use_state(String::new);
         let progress = use_watch(&recovery::progress());
         // Tasks belong to this flow, not to whatever started them: started
         // from the password dialog, a plain `spawn` died with the dialog
         // (closed by the step change), and the new key never showed.
         let scope = current_scope_id();
 
-        // Creates a key (set up, change, reset); `password` when asked for.
+        // Creates a key (set up, change, reset) that `passphrase` opens too;
+        // `password`: the account's, when the server asks for it.
         let mut run = move |password: Option<String>, replace_backup: bool| {
             step.set(Step::Working);
+            let passphrase = passphrase.peek().clone();
             spawn_in_scope(
                 async move {
                     let result = on_tokio(async move {
                         match kind {
-                            FlowKind::SetUp => recovery::set_up(password, replace_backup).await,
-                            FlowKind::ChangeKey => recovery::change_key().await,
+                            FlowKind::SetUp => {
+                                recovery::set_up(password, replace_backup, passphrase).await
+                            }
+                            FlowKind::ChangeKey | FlowKind::SetPassword => {
+                                recovery::change_key(passphrase).await
+                            }
                             FlowKind::ResetIdentity => recovery::reset_identity(password).await,
                             FlowKind::EnterKey => Err(Failure::Other("no key to create".into())),
                         }
@@ -92,24 +114,25 @@ impl Component for RecoveryFlow {
             );
         };
 
-        let mut submit_key = move || {
-            let input = key_input.read().clone();
-            let to_send = match recovery::check_key_input(&input) {
-                KeyInput::Empty => return,
-                KeyInput::Invalid => {
-                    key_error.set(Some(
-                        "That recovery key is not correct. Check it for typos.".into(),
-                    ));
-                    return;
+        let submit_new_password = move || {
+            let checked =
+                recovery::check_new_passphrase(&new_password.read(), &new_password_again.read());
+            match checked {
+                Ok(chosen) => {
+                    passphrase.set(Some(chosen));
+                    run(None, false);
                 }
-                KeyInput::Key(key) => key,
-                KeyInput::Phrase(phrase) => phrase,
-            };
+                Err(e) => step.set(Step::NewPassword { error: Some(e) }),
+            }
+        };
+
+        // Opens recovery with a key or password; `wrong`: the text if refused.
+        let mut unlock = move |secret: String, wrong: &'static str| {
             key_error.set(None);
             step.set(Step::Working);
             spawn_in_scope(
                 async move {
-                    let result = on_tokio(recovery::recover(to_send))
+                    let result = on_tokio(recovery::recover(secret))
                         .await
                         .unwrap_or_else(|| Err(Failure::Other("interrupted".into())));
                     match result {
@@ -118,7 +141,10 @@ impl Component for RecoveryFlow {
                             step.set(Step::Done);
                         }
                         Err(e) => {
-                            key_error.set(Some(e.message()));
+                            key_error.set(Some(match e {
+                                Failure::WrongKey => wrong.into(),
+                                e => e.message(),
+                            }));
                             step.set(Step::Intro);
                         }
                     }
@@ -126,20 +152,47 @@ impl Component for RecoveryFlow {
                 scope,
             );
         };
+        let mut submit_key = move || {
+            let input = key_input.read().clone();
+            match recovery::check_key_input(&input) {
+                KeyInput::Empty => {}
+                KeyInput::Invalid => key_error.set(Some(
+                    "That recovery key is not correct. Check it for typos.".into(),
+                )),
+                // A phrase typed here too: the account may have one we
+                // didn't see.
+                KeyInput::Key(secret) | KeyInput::Phrase(secret) => {
+                    unlock(secret, "That recovery key is not correct")
+                }
+            }
+        };
+        let submit_unlock_password = move || {
+            let input = unlock_password.read().trim().to_string();
+            if !input.is_empty() {
+                unlock(input, "That recovery password is not correct");
+            }
+        };
+        let switch_unlock = move || {
+            key_error.set(None);
+            unlock_with_password.toggle();
+        };
 
         use_hook(move || {
-            if matches!(kind, FlowKind::ChangeKey | FlowKind::ResetIdentity) {
+            if kind == FlowKind::ResetIdentity {
                 run(None, false);
             }
         });
 
         // Close, unless a new key wasn't saved yet (or work is running).
         let on_close = self.on_close.clone();
+        // A password being chosen goes back to the intro it came from.
         let close = move || -> bool {
-            let mut leave_confirm = leave_confirm;
-            match &*step.peek() {
+            let (mut step, mut leave_confirm) = (step, leave_confirm);
+            let now = step.peek().clone();
+            match now {
                 Step::Working => {}
                 Step::ShowKey(_) if !*saved.peek() => leave_confirm.set(true),
+                Step::NewPassword { .. } if kind != FlowKind::SetPassword => step.set(Step::Intro),
                 _ => on_close.call(()),
             }
             true
@@ -155,11 +208,53 @@ impl Component for RecoveryFlow {
         let current = step.read().clone();
         let title = match kind {
             FlowKind::SetUp => "Set up recovery",
-            FlowKind::EnterKey => "Enter recovery key",
+            FlowKind::EnterKey => "Unlock your messages",
             FlowKind::ChangeKey => "Change recovery key",
+            FlowKind::SetPassword => "Recovery password",
             FlowKind::ResetIdentity => "Reset encryption",
         };
+        // What a new key replaces, for the warning before making one.
+        let replaced = if has_passphrase {
+            "Your current recovery key and recovery password will stop working."
+        } else {
+            "Your current recovery key will stop working."
+        };
+        let with_passphrase = passphrase.read().is_some();
         let body: Element = match current.clone() {
+            Step::Intro if kind == FlowKind::EnterKey && *unlock_with_password.read() => {
+                let submit_press = submit_unlock_password;
+                page(
+                    c,
+                    lucide::lock_keyhole(),
+                    c.primary,
+                    "Enter your recovery password",
+                    "The password you chose when you set up recovery, not your account \
+                     password. With it, this session gets verified and can read your \
+                     encrypted history.",
+                )
+                // Keyed apart from the key's field (same place): a reused
+                // field kept the other's text, focus and keyboard.
+                .child(
+                    rect()
+                        .key("unlock-password")
+                        .width(Size::fill())
+                        .child(secret_field(
+                            unlock_password,
+                            "Recovery password",
+                            true,
+                            submit_unlock_password,
+                            c,
+                        )),
+                )
+                .maybe_child(key_error.read().clone().map(|e| error_text(e, c)))
+                .child(primary_button("Continue", false, submit_press, c))
+                .child(text_button(
+                    "Use your recovery key instead",
+                    c,
+                    switch_unlock,
+                ))
+                .into_element()
+            }
             Step::Intro if kind == FlowKind::EnterKey => {
                 let submit_press = submit_key;
                 page(
@@ -168,20 +263,53 @@ impl Component for RecoveryFlow {
                     c.primary,
                     "Enter your recovery key",
                     "Your recovery key was shown when you set up recovery. With it, this \
-                     session gets verified and can read your encrypted history. A security \
-                     phrase works too.",
+                     session gets verified and can read your encrypted history.",
                 )
-                .child(TextBox {
+                .child(rect().key("unlock-key").width(Size::fill()).child(TextBox {
                     value: key_input,
                     placeholder: "EsTc 1234 abcd …",
+                    kind: TextKind::Code,
                     auto_focus: true,
                     icon: None,
                     on_submit: Some(EventHandler::new(move |_: String| submit_key())),
-                })
+                }))
                 .maybe_child(key_error.read().clone().map(|e| error_text(e, c)))
                 .child(primary_button("Continue", false, submit_press, c))
+                // Offered even when no password was seen: the account data
+                // may not have reached this session yet.
+                .child(text_button(
+                    "Use your recovery password instead",
+                    c,
+                    switch_unlock,
+                ))
                 .into_element()
             }
+            Step::Intro if kind == FlowKind::ChangeKey => page(
+                c,
+                lucide::rotate_ccw_key(),
+                c.primary,
+                "Change your recovery key",
+                &format!("You'll get a new recovery key. {replaced}"),
+            )
+            .child(primary_button(
+                "Continue",
+                false,
+                move || {
+                    passphrase.set(None);
+                    run(None, false);
+                },
+                c,
+            ))
+            .child(text_button(
+                if has_passphrase {
+                    "Choose a new recovery password too"
+                } else {
+                    "Add a recovery password too"
+                },
+                c,
+                move || step.set(Step::NewPassword { error: None }),
+            ))
+            .into_element(),
             Step::Intro => page(
                 c,
                 lucide::shield_check(),
@@ -194,10 +322,53 @@ impl Component for RecoveryFlow {
             .child(primary_button(
                 "Continue",
                 false,
-                move || run(None, false),
+                move || {
+                    passphrase.set(None);
+                    run(None, false);
+                },
                 c,
             ))
+            .child(text_button("Add a recovery password", c, move || {
+                step.set(Step::NewPassword { error: None })
+            }))
             .into_element(),
+            Step::NewPassword { error } => {
+                let submit_press = submit_new_password;
+                let text = match kind {
+                    FlowKind::SetUp => "Unlock your messages on a new device with this \
+                        password, or with the recovery key shown next. Don't reuse your \
+                        account password."
+                        .to_string(),
+                    _ => format!(
+                        "It comes with a new recovery key. {replaced} Don't reuse your \
+                         account password."
+                    ),
+                };
+                page(
+                    c,
+                    lucide::lock_keyhole(),
+                    c.primary,
+                    "Choose a recovery password",
+                    &text,
+                )
+                .child(secret_field(
+                    new_password,
+                    "Recovery password",
+                    true,
+                    submit_new_password,
+                    c,
+                ))
+                .child(secret_field(
+                    new_password_again,
+                    "Repeat the password",
+                    false,
+                    submit_new_password,
+                    c,
+                ))
+                .maybe_child(error.map(|e| error_text(e, c)))
+                .child(primary_button("Continue", false, submit_press, c))
+                .into_element()
+            }
             Step::Working | Step::Password { .. } => {
                 let p = progress.read().clone();
                 let label_text = match (&current, &p, kind) {
@@ -206,6 +377,9 @@ impl Component for RecoveryFlow {
                         Some(pct) => format!("{} {pct}%", p.label),
                         None => p.label.to_string(),
                     },
+                    (_, None, FlowKind::EnterKey) if *unlock_with_password.read() => {
+                        "Checking your password…".into()
+                    }
                     (_, None, FlowKind::EnterKey) => "Checking your key…".into(),
                     _ => "Working…".into(),
                 };
@@ -277,8 +451,14 @@ impl Component for RecoveryFlow {
                     lucide::key_round(),
                     c.primary,
                     "Save your recovery key",
-                    "Store it somewhere safe, like a password manager. You'll need it to read \
-                     your messages on a new device. Anyone with it can read them too.",
+                    if with_passphrase {
+                        "Your recovery password unlocks your messages on a new device. Keep \
+                         this key too, somewhere safe like a password manager: it works if you \
+                         forget the password. Anyone with either can read your messages."
+                    } else {
+                        "Store it somewhere safe, like a password manager. You'll need it to \
+                         read your messages on a new device. Anyone with it can read them too."
+                    },
                 )
                 .child(KeyBox { key })
                 .child(
@@ -317,12 +497,22 @@ impl Component for RecoveryFlow {
                         "You're all set",
                         "This session is verified and can read your encrypted history.",
                     ),
+                    FlowKind::SetUp if with_passphrase => (
+                        "Recovery is set up",
+                        "Your keys are backed up. Use your recovery password or key to read \
+                         your messages on a new device.",
+                    ),
                     FlowKind::SetUp => (
                         "Recovery is set up",
                         "Your keys are backed up. Use your recovery key to read your messages on \
                          a new device.",
                     ),
-                    FlowKind::ChangeKey => (
+                    FlowKind::ChangeKey | FlowKind::SetPassword if with_passphrase => (
+                        "Recovery password set",
+                        "Use it, or the new recovery key, to read your messages on a new device. \
+                         The old ones no longer work.",
+                    ),
+                    FlowKind::ChangeKey | FlowKind::SetPassword => (
                         "Recovery key changed",
                         "Your old recovery key no longer works. Use the new one from now on.",
                     ),
@@ -345,6 +535,7 @@ impl Component for RecoveryFlow {
                 on_cancel: EventHandler::new(move |_| {
                     step.set(match kind {
                         FlowKind::ResetIdentity => Step::Failed(Failure::NeedsPassword),
+                        FlowKind::SetPassword => Step::NewPassword { error: None },
                         _ => Step::Intro,
                     })
                 }),
@@ -468,6 +659,7 @@ mod tests {
             .height(Size::px(800.))
             .child(RecoveryFlow {
                 kind: FlowKind::EnterKey,
+                has_passphrase: false,
                 on_close: EventHandler::new(|_| {}),
             })
     }

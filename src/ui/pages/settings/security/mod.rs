@@ -30,14 +30,23 @@ pub(super) enum Action {
     EnterKey,
     SetUp,
     ChangeKey,
+    SetPassword,
     ResetIdentity,
 }
 
 #[derive(Clone, PartialEq)]
 enum Confirm {
-    ChangeKey,
     ResetIdentity,
-    SignOut(Vec<String>),
+    SignOut(Vec<String>, SignOutScope),
+}
+
+/// Which sessions a sign-out confirmation is about, for its wording.
+#[derive(Clone, Copy, PartialEq)]
+enum SignOutScope {
+    One,
+    /// Not used for 90+ days.
+    Inactive,
+    AllOthers,
 }
 
 /// Sessions to sign out once the password is given; `error`: the last try.
@@ -149,14 +158,17 @@ impl Component for SettingsSecurity {
             Action::VerifyThisSession => verification::verify_this_session(),
             Action::EnterKey => flow.set(Some(FlowKind::EnterKey)),
             Action::SetUp => flow.set(Some(FlowKind::SetUp)),
-            Action::ChangeKey => confirm.set(Some(Confirm::ChangeKey)),
+            Action::ChangeKey => flow.set(Some(FlowKind::ChangeKey)),
+            Action::SetPassword => flow.set(Some(FlowKind::SetPassword)),
             Action::ResetIdentity => confirm.set(Some(Confirm::ResetIdentity)),
         });
 
         // A flow covers the whole page; the page's state stays here.
         if let Some(kind) = *flow.read() {
+            let has_passphrase = matches!(&*status.read(), Some(Ok(s)) if s.has_passphrase);
             return RecoveryFlow {
                 kind,
+                has_passphrase,
                 on_close: EventHandler::new(move |_| {
                     flow.set(None);
                     load_status();
@@ -207,17 +219,17 @@ impl Component for SettingsSecurity {
                         .child(load_failed(e, c, load_sessions))
             }
             Some(Ok(list)) => {
-                let others: Vec<String> = list
-                    .iter()
-                    .filter(|s| !s.current)
-                    .map(|s| s.id.clone())
-                    .collect();
                 content = content.children(sessions::sessions_section(
                     list,
                     c,
                     EventHandler::new(move |id: String| open_session.set(Some(id))),
-                    EventHandler::new(move |_| {
-                        confirm.set(Some(Confirm::SignOut(others.clone())));
+                    EventHandler::new(move |(ids, inactive): (Vec<String>, bool)| {
+                        let which = if inactive {
+                            SignOutScope::Inactive
+                        } else {
+                            SignOutScope::AllOthers
+                        };
+                        confirm.set(Some(Confirm::SignOut(ids, which)));
                     }),
                 ));
             }
@@ -255,7 +267,7 @@ impl Component for SettingsSecurity {
                     verification::verify_own_device(id);
                 }),
                 on_sign_out: EventHandler::new(move |id: String| {
-                    confirm.set(Some(Confirm::SignOut(vec![id])));
+                    confirm.set(Some(Confirm::SignOut(vec![id], SignOutScope::One)));
                 }),
             })
         });
@@ -263,16 +275,6 @@ impl Component for SettingsSecurity {
         let confirm_el = confirm.read().clone().map(|which| {
             let cancel = move || confirm.set(None);
             match which {
-                Confirm::ChangeKey => confirm_dialog(
-                    "Change recovery key?",
-                    "You'll get a new recovery key and the current one will stop working.",
-                    "Change",
-                    cancel,
-                    move || {
-                        confirm.set(None);
-                        flow.set(Some(FlowKind::ChangeKey));
-                    },
-                ),
                 Confirm::ResetIdentity => confirm_dialog(
                     "Reset encryption?",
                     "Only do this if you lost your recovery key and have no other verified \
@@ -285,26 +287,28 @@ impl Component for SettingsSecurity {
                         flow.set(Some(FlowKind::ResetIdentity));
                     },
                 ),
-                Confirm::SignOut(ids) => {
-                    let one = ids.len() == 1;
-                    confirm_dialog(
-                        if one {
-                            "Sign out of this session?"
-                        } else {
-                            "Sign out of all other sessions?"
-                        },
-                        if one {
-                            "That device will need to sign in again."
-                        } else {
-                            "Every other device will need to sign in again."
-                        },
-                        "Sign out",
-                        cancel,
-                        move || {
-                            confirm.set(None);
-                            sign_out(ids.clone(), None);
-                        },
-                    )
+                Confirm::SignOut(ids, scope) => {
+                    let (title, message) = match scope {
+                        SignOutScope::One => (
+                            "Sign out of this session?".to_string(),
+                            "That device will need to sign in again.",
+                        ),
+                        SignOutScope::Inactive => (
+                            match ids.len() {
+                                1 => "Sign out of 1 inactive session?".to_string(),
+                                n => format!("Sign out of {n} inactive sessions?"),
+                            },
+                            "Sessions not used for 90 days or more will need to sign in again.",
+                        ),
+                        SignOutScope::AllOthers => (
+                            "Sign out of all other sessions?".to_string(),
+                            "Every other device will need to sign in again.",
+                        ),
+                    };
+                    confirm_dialog(title, message, "Sign out", cancel, move || {
+                        confirm.set(None);
+                        sign_out(ids.clone(), None);
+                    })
                 }
             }
         });
@@ -370,6 +374,7 @@ fn load_failed(e: &Failure, c: AppColors, mut retry: impl FnMut() + 'static) -> 
 fn recovery_section(s: &Status, c: AppColors, on_action: EventHandler<Action>) -> Vec<Element> {
     let verified = s.session == VerificationState::Verified;
     let recovery_line = match s.recovery {
+        RecoveryState::Enabled if s.has_passphrase => "On · opens with your key or password",
         RecoveryState::Enabled => "On",
         RecoveryState::Incomplete => "Needs your recovery key on this session",
         // Setting it up needs this session's trust first.
@@ -390,14 +395,27 @@ fn recovery_section(s: &Status, c: AppColors, on_action: EventHandler<Action>) -
         RecoveryState::Disabled if verified || !s.has_identity => {
             actions.push(("Set up recovery", lucide::plus(), Action::SetUp))
         }
-        RecoveryState::Enabled if verified => actions.push((
-            "Change recovery key",
-            lucide::rotate_ccw_key(),
-            Action::ChangeKey,
-        )),
-        RecoveryState::Enabled | RecoveryState::Incomplete => {
-            actions.push(("Enter recovery key", lucide::key_round(), Action::EnterKey))
+        RecoveryState::Enabled if verified => {
+            actions.push((
+                "Change recovery key",
+                lucide::rotate_ccw_key(),
+                Action::ChangeKey,
+            ));
+            actions.push((
+                if s.has_passphrase {
+                    "Change recovery password"
+                } else {
+                    "Add a recovery password"
+                },
+                lucide::lock_keyhole(),
+                Action::SetPassword,
+            ));
         }
+        RecoveryState::Enabled | RecoveryState::Incomplete => actions.push((
+            "Enter recovery key or password",
+            lucide::key_round(),
+            Action::EnterKey,
+        )),
         _ => {}
     }
 

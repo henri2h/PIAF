@@ -20,7 +20,7 @@ use app_bar::HomeAppBar;
 use collapsing_filter_bar::CollapsingFilterBar;
 use freya::prelude::*;
 
-use crate::ui::components::{HoverableExt, slot, use_fade};
+use crate::ui::components::{FAB_CLEARANCE, HoverableExt, fab, slot, use_fade};
 use filter_bar::filter_bar_height;
 use room_list::FilterBarScroll;
 pub(crate) use room_list::RoomList;
@@ -171,7 +171,16 @@ impl Component for HomePage {
                     })
                     .into_element()
             })
-            .maybe_child((fab_shown > 0.).then(|| new_chat_fab(c, fab_shown)));
+            .maybe_child((fab_shown > 0.).then(|| {
+                fab(
+                    freya_icons::lucide::pencil(),
+                    "New chat",
+                    c,
+                    fab_shown,
+                    false,
+                    || crate::app::navigation::push(crate::Route::NewChat),
+                )
+            }));
 
         rect()
             .expanded()
@@ -189,50 +198,6 @@ impl Component for HomePage {
             })))
             .child(column)
     }
-}
-
-/// The new-chat button's height and margin: the list's last row scrolls
-/// clear of it.
-const FAB_CLEARANCE: f32 = 56. + 16. + 8.;
-
-/// Material floating action button, bottom right: start a new chat.
-/// `shown`: 0 (hidden below the edge) to 1 (in place).
-fn new_chat_fab(c: AppColors, shown: f32) -> Element {
-    rect()
-        .position(Position::new_absolute().bottom(16.).right(16.))
-        .offset_y((1. - shown) * 88.)
-        .opacity(shown)
-        // Layers grow by one per nesting level, so the list rows sit far above
-        // `layer(1)`. Jump well past them, but stay below overlays (popups, menus).
-        .layer(1000)
-        .corner_radius(16.)
-        .shadow(Shadow::new().y(3.).blur(8.).color((0, 0, 0, 60)))
-        .child(
-            TooltipContainer::new(Tooltip::new_text("New chat"))
-                .position(AttachedPosition::Top)
-                .child(
-                    rect()
-                        .center()
-                        .width(Size::px(56.))
-                        .height(Size::px(56.))
-                        .corner_radius(16.)
-                        .background(c.primary_container)
-                        // Solid nodes only block hover for events they listen to: without
-                        // this, room rows (`on_pointer_over`) underneath light up too.
-                        .on_pointer_over(|_| {})
-                        .on_press(|_| {
-                            crate::app::navigation::push(crate::Route::NewChat);
-                        })
-                        .child(
-                            SvgViewer::new(freya_icons::lucide::pencil())
-                                .color(c.on_primary_container)
-                                .width(Size::px(24.))
-                                .height(Size::px(24.)),
-                        )
-                        .hoverable(Size::px(56.), Size::px(56.), 16.),
-                ),
-        )
-        .into_element()
 }
 
 /// Shown once the server revokes our token; sync has stopped. Signing in

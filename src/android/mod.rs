@@ -56,7 +56,7 @@ fn android_main(droid_app: AndroidApp) {
     }
     crate::app::state::init(data_path);
 
-    let event_loop = match EventLoop::<NativeEvent>::with_user_event()
+    let event_loop = match EventLoop::builder()
         .with_android_app(droid_app.clone())
         .build()
     {

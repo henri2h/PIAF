@@ -4,7 +4,7 @@
 use freya::prelude::*;
 
 use crate::app::navigation::use_back_handler;
-use crate::ui::components::{ListItem, SearchField, adaptive_sheet, dialog_button};
+use crate::ui::components::{ListItem, SearchField, TextKind, adaptive_sheet, dialog_button};
 use crate::utils::media::{self, PickedFile, format_file_size};
 use crate::utils::{on_tokio, use_app_colors};
 
@@ -147,6 +147,8 @@ impl Component for AttachmentPreview {
                 .child(SearchField {
                     value: caption,
                     placeholder: "Add a caption",
+                    kind: TextKind::Plain,
+                    wrap: false,
                     on_submit: EventHandler::new(move |_: String| send()),
                     dismiss,
                     auto_focus: false,

@@ -286,18 +286,15 @@ fn fold_header(count: usize, expanded: bool, mut state: State<bool>, c: AppColor
 /// position, so flings move it smoothly too, without re-rendering the list.
 fn use_chips_follow_scroll(
     scroll: ScrollController,
-    initial_y: i32,
+    initial_y: f64,
     filter_bar: Option<FilterBarScroll>,
 ) {
     // From the restored position: the bar stays in view.
-    let last_y = use_hook(|| Rc::new(std::cell::Cell::new((initial_y as f32).min(0.))));
+    let last_y = use_hook(|| Rc::new(std::cell::Cell::new((initial_y as f32).max(0.))));
     use_side_effect(move || {
-        let (x, y): (i32, i32) = scroll.into();
-        let y = scroll
-            .animated_position(freya::torin::geometry::Point2D::new(x as f32, y as f32))
-            .y
-            .min(0.);
-        // Offsets are negative: scrolling down makes `y` smaller.
+        let (x, y): (f64, f64) = scroll.into();
+        let y = scroll.animated_position(ScrollPoint::new(x, y)).y.max(0.) as f32;
+        // Positive while scrolling down.
         let delta = y - last_y.replace(y);
         let Some(FilterBarScroll {
             mut hidden,
@@ -308,14 +305,14 @@ fn use_chips_follow_scroll(
         else {
             return;
         };
-        let is_scrolled = y < -1.;
+        let is_scrolled = y > 1.;
         if *scrolled.peek() != is_scrolled {
             scrolled.set(is_scrolled);
         }
         if WIDE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        let next = (*hidden.peek() - delta).clamp(0., height).min(-y);
+        let next = (*hidden.peek() + delta).clamp(0., height).min(y);
         if next != *hidden.peek() {
             hidden.set(next);
         }
@@ -431,12 +428,12 @@ fn scroll_into_view(
 ) {
     let top = bar_height + row_top;
     let bottom = top + ROOM_ROW_HEIGHT;
-    let (_, y) = Into::<(i32, i32)>::into(*scroll);
-    let view_top = -y as f32;
+    let (_, y) = Into::<(f64, f64)>::into(*scroll);
+    let view_top = y as f32;
     if top < view_top {
-        scroll.scroll_to_y(-(top as i32));
+        scroll.scroll_to_y(f64::from(top));
     } else if bottom > view_top + viewport_height {
-        scroll.scroll_to_y(-((bottom - viewport_height) as i32));
+        scroll.scroll_to_y(f64::from(bottom - viewport_height));
     }
 }
 

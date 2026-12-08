@@ -48,7 +48,7 @@ impl Component for KeyBox {
         let copy = Button::new()
             .outline()
             .on_press(move |_| {
-                let _ = Clipboard::set(key_copy.clone());
+                Clipboard::set_text_deferred(key_copy.clone());
                 haptics::play(Haptic::Click);
                 copied.set(true);
             })

@@ -14,13 +14,29 @@ use crate::utils::ime_edit::{Composing, apply_ime_event, finish_composition};
 use crate::utils::insets::status_bar_inset;
 use crate::utils::use_app_colors;
 
+/// What a field holds: decides how it shows and which keyboard it gets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum TextKind {
+    /// Words: suggestions, autocorrect.
+    #[default]
+    Plain,
+    /// A password: dots, no suggestions, nothing learnt.
+    Secret,
+    /// A code typed as shown (a recovery key): visible, no suggestions.
+    Code,
+}
+
 /// The search page's query field: no box, it's the app bar's own text. On
 /// Android the keyboard types through the IME bridge (suggestions, accents,
-/// a search key), like the composer. A clear button ends it while not empty.
+/// a search key), like the composer. A clear button ends it while not empty
+/// (wrapping form fields: while focused).
 #[derive(PartialEq)]
 pub struct SearchField {
     pub value: State<String>,
     pub placeholder: &'static str,
+    pub kind: TextKind,
+    /// Long text goes on to more lines (form fields); else one line, clipped.
+    pub wrap: bool,
     /// The keyboard's search key (or Enter): the query is final.
     pub on_submit: EventHandler<String>,
     /// Hides the keyboard when set (results scrolled); reset by the field.
@@ -36,6 +52,9 @@ impl Component for SearchField {
         let mut value = self.value;
         let mut dismiss = self.dismiss;
         let on_submit = self.on_submit.clone();
+        let text_kind = self.kind;
+        let secret = text_kind == TextKind::Secret;
+        let wrap = self.wrap;
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let holder = use_state(ParagraphHolder::default);
@@ -86,7 +105,12 @@ impl Component for SearchField {
             use_side_effect_with_deps(&is_focused, move |&focused| {
                 if focused {
                     finish_composition(&composing);
-                    ime_owner.set(ime::show(&text_now(), cursor_now(), ImeKind::Search));
+                    let kind = match text_kind {
+                        TextKind::Plain => ImeKind::Search,
+                        TextKind::Secret => ImeKind::Password,
+                        TextKind::Code => ImeKind::Code,
+                    };
+                    ime_owner.set(ime::show(&text_now(), cursor_now(), kind));
                 } else {
                     ime::hide(ime_owner.get());
                 }
@@ -134,6 +158,12 @@ impl Component for SearchField {
             let selection = editor.get_visible_selection(EditorLine::SingleParagraph);
             (editor.rope().to_string(), cursor, selection)
         };
+        // One dot per UTF-16 unit: cursor and selection offsets stay valid.
+        let shown = if secret {
+            "•".repeat(text.encode_utf16().count())
+        } else {
+            text.clone()
+        };
         let (mut blink, cursor_color) = use_cursor_blink(is_focused, Color::from(c.primary));
         use_side_effect_with_deps(&(text.clone(), cursor_index), move |_| blink.reset());
 
@@ -171,8 +201,9 @@ impl Component for SearchField {
         let is_empty = text.is_empty();
         let field = rect()
             .width(Size::flex(1.))
-            .height(Size::fill())
+            .height(if wrap { Size::auto() } else { Size::fill() })
             .main_align(Alignment::Center)
+            .overflow(Overflow::Clip)
             .a11y_id(a11y_id)
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::SearchInput)
@@ -218,10 +249,10 @@ impl Component for SearchField {
                             .cursor_index(cursor_index)
                             .cursor_color(cursor_color)
                             .width(Size::fill())
-                            .max_lines(1)
+                            .max_lines(if wrap { None } else { Some(1) })
                             .font_size(self.font_size)
                             .color(c.on_surface)
-                            .span(text),
+                            .span(shown),
                     )
                     .maybe_child(is_empty.then(|| {
                         label()
@@ -249,7 +280,7 @@ impl Component for SearchField {
                 .position(Position::new_absolute().top(56.).left(0.))
                 .layer(Layer::Overlay)
                 .child(EditMenu::new(
-                    EditAction::available(has_selection, true),
+                    EditAction::available(has_selection, !secret),
                     on_action,
                 ))
         });
@@ -257,12 +288,14 @@ impl Component for SearchField {
         rect()
             .horizontal()
             .width(Size::flex(1.))
-            .height(Size::fill())
+            .height(if wrap { Size::auto() } else { Size::fill() })
             .content(Content::Flex)
             .cross_align(Alignment::Center)
             .maybe_child(edit_menu)
             .child(field)
-            .maybe_child((!is_empty).then(|| {
+            // A form's fields: only on the one being typed in (a grid of
+            // them would be crosses everywhere).
+            .maybe_child((!is_empty && (is_focused || !wrap)).then(|| {
                 IconButton::new(freya_icons::lucide::x(), c.on_surface_variant, move |_| {
                     value.set(String::new());
                     a11y_id.request_focus();
@@ -327,7 +360,7 @@ mod tests {
     use freya::prelude::*;
     use freya_testing::prelude::launch_test;
 
-    use super::SearchField;
+    use super::{SearchField, TextKind};
 
     thread_local! {
         static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
@@ -345,6 +378,8 @@ mod tests {
             .child(SearchField {
                 value,
                 placeholder: "Search",
+                kind: TextKind::Plain,
+                wrap: false,
                 on_submit: EventHandler::new(|q: String| {
                     SUBMITTED.with(|s| *s.borrow_mut() = Some(q))
                 }),

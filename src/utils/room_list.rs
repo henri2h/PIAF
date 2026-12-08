@@ -253,7 +253,9 @@ fn listed_rooms(client: &matrix_sdk::Client) -> Vec<Room> {
         .into_iter()
         .filter(|room| !room.is_space())
         .chain(client.invited_rooms())
-        .filter(|room| !crate::utils::social::is_social(room))
+        .filter(|room| {
+            !crate::utils::social::is_social(room) && !crate::utils::notes::is_note(room)
+        })
         .collect()
 }
 

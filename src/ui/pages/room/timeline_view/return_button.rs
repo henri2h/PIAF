@@ -22,8 +22,8 @@ impl Component for ReturnButton {
         let c = use_app_colors();
         let mut scroll = self.scroll;
         let mut return_to = self.return_to;
-        let _: (i32, i32) = scroll.into();
-        let distance = scroll.distance_from_end();
+        let _: (f64, f64) = scroll.into();
+        let distance = scroll.distance_from_end() as f32;
         let viewport = *self.viewport_height.read();
         let target = *return_to.read();
 
@@ -51,7 +51,7 @@ impl Component for ReturnButton {
             .shadow(Shadow::new().y(2.).blur(6.).color((0, 0, 0, 60)))
             .child(
                 IconButton::new(freya_icons::lucide::undo_2(), c.on_surface, move |_| {
-                    scroll.scroll_to_distance_from_end(target, true);
+                    scroll.scroll_to_distance_from_end(f64::from(target), true);
                     return_to.set(None);
                 })
                 .tooltip("Back to where you were")

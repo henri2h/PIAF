@@ -13,6 +13,8 @@ mod message_gesture;
 mod message_hover_bar;
 mod message_ops;
 mod message_row;
+/// The composer's text lines and soft keyboard bridge, shared with the note editor.
+pub(crate) use composer::{compose_line::ComposeLine, ime::use_composer_ime};
 pub(crate) use message_row::{post_content, post_poll};
 pub(crate) use room_feed_view::use_room_feed_view;
 mod outgoing;

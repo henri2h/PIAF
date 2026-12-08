@@ -1,6 +1,6 @@
 use freya::prelude::*;
 
-use super::TextBox;
+use super::{TextBox, TextKind};
 
 /// A search box inside a page (filtering a list): a `TextBox` with the
 /// search icon (on Android typed through the IME bridge).
@@ -16,6 +16,7 @@ impl Component for SearchBox {
         TextBox {
             value: self.value,
             placeholder: self.placeholder,
+            kind: TextKind::Plain,
             auto_focus: self.auto_focus,
             icon: Some(freya_icons::lucide::search()),
             on_submit: None,

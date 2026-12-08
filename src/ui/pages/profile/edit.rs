@@ -4,7 +4,7 @@
 use freya::prelude::*;
 
 use super::form::{CoverView, field, heading, preview_card};
-use crate::ui::components::{TextBox, TopAppBar, primary_button};
+use crate::ui::components::{TextBox, TextKind, TopAppBar, primary_button};
 use crate::utils::avatars::AvatarSource;
 use crate::utils::social::profile::{self, CoverEdit, Privacy};
 use crate::utils::{on_tokio, use_app_colors};
@@ -117,6 +117,7 @@ impl Component for EditProfilePage {
                 TextBox {
                     value: name,
                     placeholder: "How people know you",
+                    kind: TextKind::Plain,
                     auto_focus: false,
                     icon: None,
                     on_submit: None,
@@ -128,6 +129,7 @@ impl Component for EditProfilePage {
                 TextBox {
                     value: bio,
                     placeholder: "A line about you (optional)",
+                    kind: TextKind::Plain,
                     auto_focus: false,
                     icon: None,
                     on_submit: None,

@@ -33,8 +33,8 @@ impl Component for DatePill {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
         // Subscribes to the scroll position.
-        let _: (i32, i32) = self.scroll.into();
-        let distance = self.scroll.distance_from_end();
+        let _: (f64, f64) = self.scroll.into();
+        let distance = self.scroll.distance_from_end() as f32;
         let viewport = *self.viewport_height.read();
 
         let mut moving = use_state(|| false);

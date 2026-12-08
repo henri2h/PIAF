@@ -38,6 +38,8 @@ matrix-sdk = { version = "0.19.1", default-features = false, features = [
   "experimental-search",
   # Sent messages: markdown rendered to `formatted_body`.
   "markdown",
+  # Notes: collaborators' cursors, Olm-encrypted to-device messages.
+  "experimental-send-custom-to-device",
 ] }
 matrix-sdk-ui = { version = "0.19.1", default-features = false, features = [] }
 tokio = { version = "1.15.3", features = ["macros", "rt-multi-thread"] }
@@ -52,6 +54,9 @@ dirs = "6.0.0"
 rand = "0.10.1"
 rand_distr = "0.6.0"
 futures = "0.3"
+# Notes (`utils/notes`): Yjs-compatible CRDT, and base64 for its updates in events.
+yrs = "0.28"
+base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["clock"] }
 eyeball-im = "0.9"
@@ -76,7 +81,8 @@ freya-android = { git = "https://github.com/henri2h/freya", branch = "henri2h/mo
 freya-winit = { git = "https://github.com/henri2h/freya", branch = "henri2h/momentum" }
 android_logger = "0.15"
 log = "0.4"
-winit = { version = "0.30", features = ["android-native-activity", "rwh_06"] }
+# Same version as Freya's.
+winit = { version = "0.31.0-beta.4", features = ["android-native-activity"] }
 jni = { version = "0.21", default-features = false }
 # matrix-sdk's TLS (reqwest) verifies certificates with Android's trust store;
 # initialized from `android_main` with its JNI version (0.22).
@@ -86,8 +92,6 @@ jni22 = { package = "jni", version = "0.22", default-features = false }
 # (`android/tls.rs`). Same versions as matrix-sdk's.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
-# Same major as Freya's: its clipboard takes a `copypasta::ClipboardProvider`.
-copypasta = "0.10"
 
 [dev-dependencies]
 # matrix-sdk "testing" feature enables test_utils (mock server, pre-built clients).

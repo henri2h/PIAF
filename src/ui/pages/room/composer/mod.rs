@@ -1,9 +1,9 @@
 mod attachments;
-mod compose_line;
+pub(crate) mod compose_line;
 mod context_card;
 mod draft;
 mod height;
-mod ime;
+pub(crate) mod ime;
 mod keys;
 mod mentions;
 mod poll_form;
@@ -301,6 +301,11 @@ impl Component for ComposeBar {
                                     is_focused,
                                     touch,
                                     heights: line_heights,
+                                    font_size: 16.,
+                                    bold: false,
+                                    remote: Vec::new(),
+                                    markdown: None,
+                                    on_check: None,
                                 }
                                 .into_element()
                             })),

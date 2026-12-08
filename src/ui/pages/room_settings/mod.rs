@@ -373,7 +373,7 @@ fn advanced_section(
                     },
                 ))
                 .on_press(move |_| {
-                    let _ = Clipboard::set(room_id_copy.clone());
+                    Clipboard::set_text_deferred(room_id_copy.clone());
                     let generation = copied.peek().wrapping_add(1).max(1);
                     copied.set(generation);
                     spawn(async move {

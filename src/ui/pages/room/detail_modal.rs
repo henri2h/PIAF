@@ -179,7 +179,7 @@ fn source_section(
         let to_copy = source.clone();
         header = header.child(
             Chip::new("Copy", false, move |_| {
-                let _ = Clipboard::set(to_copy.clone());
+                Clipboard::set_text_deferred(to_copy.clone());
             })
             .icon(freya_icons::lucide::copy())
             .height(26.),

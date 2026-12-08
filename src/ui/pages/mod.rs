@@ -5,6 +5,7 @@ pub mod login;
 pub mod mailbox;
 pub mod more;
 pub mod new_chat;
+pub mod notes;
 pub mod profile;
 pub mod reactions;
 pub mod room;
