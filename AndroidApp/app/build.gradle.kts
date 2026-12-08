@@ -54,7 +54,13 @@ tasks.register<Exec>("buildRustLibrary") {
             localProps.getProperty("sdk.dir") ?: ""
         }
     environment("ANDROID_HOME", androidHome)
-    environment("ANDROID_JAR", "$androidHome/platforms/android-36/android.jar")
+    // Any platform's android.jar does (mundy's build script): the newest installed.
+    val androidJar = File(androidHome, "platforms").listFiles()
+        ?.filter { File(it, "android.jar").exists() }
+        ?.maxByOrNull { it.name.removePrefix("android-").split('.').map { p -> p.toIntOrNull() ?: 0 }.let { v -> v[0] * 100 + v.getOrElse(1) { 0 } } }
+        ?.let { File(it, "android.jar").path }
+        ?: "$androidHome/platforms/android-36/android.jar"
+    environment("ANDROID_JAR", androidJar)
     // arm64 only. Release APKs fully optimised; debug APKs (`just`) with the
     // incremental `android-dev` profile (see Cargo.toml).
     val releaseBuild = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }

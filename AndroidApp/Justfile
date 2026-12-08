@@ -1,9 +1,16 @@
+# No system JDK in the toolbox: default to the one bundled with Android Studio
+# (flatpak). The SDK is the one Android Studio manages.
+export JAVA_HOME := env_var_or_default("JAVA_HOME", home_directory() / ".local/share/flatpak/app/com.google.AndroidStudio/current/active/files/extra/jbr")
+export ANDROID_HOME := env_var_or_default("ANDROID_HOME", home_directory() / "Android/Sdk")
+export PATH := ANDROID_HOME / "platform-tools:" + env_var("PATH")
+
 build:
   ./gradlew assembleDebug
-  cd .. && cargo sweep --maxsize 30GB .
 
 # Cargo never deletes stale build files (old configurations, old toolchains):
 # drops those of toolchains no longer installed, then the oldest past 30 GB.
+# Run by hand: after `build` it deleted the Android artifacts just used (they
+# are the oldest by mtime), so the next build recompiled everything.
 # Needs `cargo install cargo-sweep`.
 sweep:
   cd .. && cargo sweep --installed . && cargo sweep --maxsize 30GB .
@@ -22,4 +29,4 @@ logcat:
 
 # Fast Rust type-check for Android (same env as the gradle build).
 check:
-  cd .. && ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk} ANDROID_JAR=${ANDROID_HOME:-$HOME/Android/Sdk}/platforms/android-36/android.jar cargo ndk -t arm64-v8a --platform 31 check --lib
+  cd .. && ANDROID_JAR=$(ls -d $ANDROID_HOME/platforms/android-*/android.jar | sort -V | tail -1) cargo ndk -t arm64-v8a --platform 31 check --lib

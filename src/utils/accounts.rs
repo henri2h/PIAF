@@ -178,6 +178,8 @@ fn new_account(user_id: &str) -> Account {
 fn write(data_dir: &Path, registry: &Registry) -> std::io::Result<()> {
     let path = data_dir.join(REGISTRY_FILE);
     let tmp = path.with_extension("tmp");
+    // A fresh install has no data directory yet.
+    std::fs::create_dir_all(data_dir)?;
     std::fs::write(&tmp, serde_json::to_string_pretty(registry)?)?;
     std::fs::rename(&tmp, &path)
 }
