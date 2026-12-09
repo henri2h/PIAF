@@ -32,6 +32,8 @@ pub(super) struct RoomUiCtx {
     pub image_viewer: State<Option<String>>,
     pub detail_modal: State<Option<Arc<TimelineItem>>>,
     pub action_popup: State<Option<Arc<TimelineItem>>>,
+    /// The full emoji picker, reacting to this event.
+    pub react_picker: State<Option<String>>,
     /// Event waiting for the user to confirm its deletion.
     pub confirm_delete: State<Option<String>>,
     pub bookmark_picker: State<Option<BookmarkEntry>>,
@@ -68,6 +70,7 @@ pub(super) fn use_provide_conversation_ctx(scroll: ScrollController, in_thread: 
         image_viewer: use_state(|| None),
         detail_modal: use_state(|| None),
         action_popup: use_state(|| None),
+        react_picker: use_state(|| None),
         confirm_delete: use_state(|| None),
         bookmark_picker: use_state(|| None),
         user_popup: use_state(|| None),

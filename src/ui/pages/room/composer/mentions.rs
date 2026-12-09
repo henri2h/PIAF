@@ -69,7 +69,7 @@ pub(super) fn suggestions<'a>(
 }
 
 /// The longest prefix of `text` within `units` UTF-16 code units.
-fn utf16_prefix(text: &str, units: usize) -> &str {
+pub(super) fn utf16_prefix(text: &str, units: usize) -> &str {
     let mut count = 0;
     for (i, c) in text.char_indices() {
         if count >= units {

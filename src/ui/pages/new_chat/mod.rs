@@ -60,6 +60,19 @@ impl Component for NewChat {
                     .chevron()
                     .on_press(|_| crate::app::navigation::push(Route::NewGroup)),
             )
+            .child(
+                ListItem::new("Join a room")
+                    .icon(freya_icons::lucide::hash(), c.primary)
+                    .supporting("By address, link or from the directory")
+                    .chevron()
+                    .on_press(|_| crate::app::navigation::push(Route::JoinRoomPage)),
+            )
+            .child(
+                ListItem::new("Create a space")
+                    .icon(freya_icons::lucide::layers(), c.primary)
+                    .chevron()
+                    .on_press(|_| crate::app::navigation::push(Route::CreateSpacePage)),
+            )
             // Divider + section label
             .child(
                 rect()

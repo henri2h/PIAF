@@ -47,7 +47,7 @@ impl Component for NavBar {
             unread_conversations(&snapshot.read().rooms, &mailbox, Some(&rooms))
         };
         // Sub-pages of a tab keep it selected.
-        let in_space = matches!(current, Route::SpacePage { .. });
+        let in_space = matches!(current, Route::SpacePage { .. } | Route::CreateSpacePage);
         let in_feed = matches!(
             current,
             Route::ProfilePage { .. }

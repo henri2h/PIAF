@@ -29,11 +29,33 @@ use crate::utils::avatars::AvatarSource;
 use crate::utils::const_values::AppColors;
 use crate::utils::room_preview::reply_preview;
 use crate::utils::timeline_media::forward_split;
-use crate::utils::{format_timestamp, id_color, use_app_colors};
+use crate::utils::{format_time_of_day, id_color, use_app_colors};
 
 use super::MsgAction;
 use super::ui_ctx::{ReplyTo, RoomUiCtx, use_room_ui_ctx};
 use crate::logging::RenderTimer;
+
+/// Whether `item` draws a row (not an empty one): the read marker is only
+/// kept above something shown, else "New messages" sits over nothing.
+pub(super) fn shows_row(item: &TimelineItem) -> bool {
+    let Some(event) = item.as_event() else {
+        return false;
+    };
+    match event.content() {
+        TimelineItemContent::MembershipChange(m) if notices::membership_text(m).is_some() => true,
+        TimelineItemContent::MsgLike(msg_like) => matches!(
+            msg_like.kind,
+            MsgLikeKind::Message(_)
+                | MsgLikeKind::Poll(_)
+                | MsgLikeKind::Redacted
+                | MsgLikeKind::UnableToDecrypt(_)
+        ),
+        _ => {
+            crate::utils::prefs::SHOW_HIDDEN_EVENTS.get()
+                && notices::hidden_event_text(event).is_some()
+        }
+    }
+}
 use content::{ContentCtx, message_content};
 use meta::Meta;
 use notices::{
@@ -301,6 +323,7 @@ impl MessageRow {
                         image_viewer: ui.image_viewer,
                         guard,
                         media_w: content::MEDIA_W,
+                        caption_inset: 12.,
                     },
                     c,
                 )?,
@@ -388,7 +411,7 @@ impl MessageRow {
         };
         let meta = show_meta.then(|| {
             let meta = Meta {
-                timestamp: format_timestamp(event.timestamp()),
+                timestamp: format_time_of_day(event.timestamp()),
                 edited: message.is_some_and(Message::is_edited),
                 mine: is_me.then(|| !readers(event).is_empty()),
                 send_state: event.send_state().cloned(),
@@ -600,6 +623,8 @@ impl MessageRow {
         let reply_to = message.and_then(|m| reply_target(event, m));
         let item = self.item.clone();
         let mut action_popup = ui.action_popup;
+        let mut react_picker = ui.react_picker;
+        let picker_target = event.event_id().map(|id| id.to_string());
         super::message_hover_bar::hover_bar(
             c,
             move |key| {
@@ -613,6 +638,7 @@ impl MessageRow {
                 }
             },
             move || action_popup.set(Some(item.clone())),
+            move || react_picker.set(picker_target.clone()),
         )
     }
 }
@@ -773,6 +799,7 @@ pub(crate) fn post_content(
                 selecting: false,
             },
             media_w,
+            caption_inset: 0.,
         },
         c,
     )

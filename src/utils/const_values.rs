@@ -139,7 +139,7 @@ impl AppColors {
 }
 
 /// `a` weighted `t` (0 to 1) over `b`.
-fn mix(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
+pub fn mix(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
     let m = |x: u8, y: u8| (x as f32 * t + y as f32 * (1. - t)).round() as u8;
     (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
 }

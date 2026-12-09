@@ -1,11 +1,16 @@
-//! An audio or voice message: play / pause, the waveform (else a flat
-//! track) coloured as it plays, elapsed / total time. A tap on the bar seeks.
-//! Android plays in-app (`android::audio`, one clip app-wide); desktop opens
-//! the file in the default app.
+//! An audio or voice message: play / pause, the waveform coloured as it
+//! plays, elapsed / total time, the speed. A tap on the waveform seeks, a
+//! drag scrubs. Without a waveform in the event, Android computes one from
+//! the clip (else a flat track). Android plays in-app (`android::audio`, one
+//! clip app-wide); desktop opens the file in the default app.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
+
+use tokio::sync::watch;
 
 use freya::prelude::*;
 use matrix_sdk::ruma::events::room::MediaSource;
@@ -49,8 +54,62 @@ impl PartialEq for AudioMessage {
 /// This clip in the player: (position ms, duration ms, playing).
 type Playback = Option<(u64, u64, bool)>;
 
-/// `waveform` resampled to `n` bars in 0..=1 (the peak of each slice);
-/// empty without a waveform.
+/// Playback speeds, in the order a tap on the speed cycles through.
+const SPEEDS: [f32; 4] = [1., 1.5, 2., 0.5];
+
+/// The player's speed, app-wide (every bubble shows it).
+static SPEED: LazyLock<(watch::Sender<f32>, watch::Receiver<f32>)> =
+    LazyLock::new(|| watch::channel(1.));
+
+fn next_speed(speed: f32) -> f32 {
+    let i = SPEEDS.iter().position(|s| *s == speed).unwrap_or(0);
+    SPEEDS[(i + 1) % SPEEDS.len()]
+}
+
+fn speed_label(speed: f32) -> String {
+    // "1×", "1.5×", "0.5×"
+    format!("{}×", speed)
+}
+
+/// Waveforms computed for clips sent without one, by media key.
+static COMPUTED: LazyLock<Mutex<HashMap<String, Vec<u16>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The event's waveform, else one computed from the clip (Android, once per
+/// clip and run; the bubble shows a flat track meanwhile).
+fn use_waveform(event: Option<&[u16]>, source: &MediaSource) -> Option<Vec<u16>> {
+    let key = media_source_key(source);
+    // A silent waveform (all zeros: a recorder that read no levels) is none.
+    let event = event.filter(|w| w.iter().any(|&v| v > 0));
+    let has_own = event.is_some();
+    let cached = COMPUTED.lock().unwrap().get(&key).cloned();
+    let mut computed = use_state(|| cached);
+    use_hook(move || {
+        #[cfg(target_os = "android")]
+        if !has_own && computed.peek().is_none() {
+            use freya_query::prelude::QueryCapability;
+            spawn(async move {
+                let Ok(bytes) = crate::utils::queries::FetchMediaContent.run(&key).await else {
+                    return;
+                };
+                let bytes = bytes.to_vec();
+                if let Some(wave) = crate::android::audio::waveform(bytes).await {
+                    COMPUTED.lock().unwrap().insert(key, wave.clone());
+                    computed.set(Some(wave));
+                }
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (has_own, &key, &mut computed);
+    });
+    event
+        .map(<[u16]>::to_vec)
+        .or_else(|| computed.read().clone())
+}
+
+/// `waveform` resampled to `n` bars in 0..=1 (the peak of each slice, the
+/// loudest bar full height: senders don't all scale to 1024); empty without
+/// a waveform.
 pub(super) fn bar_heights(waveform: &[u16], n: usize) -> Vec<f32> {
     if waveform.is_empty() || n == 0 {
         return Vec::new();
@@ -62,8 +121,24 @@ pub(super) fn bar_heights(waveform: &[u16], n: usize) -> Vec<f32> {
                 .max(start + 1)
                 .min(waveform.len());
             let start = start.min(end - 1);
-            let peak = waveform[start..end].iter().copied().max().unwrap_or(0);
-            (peak.min(1024) as f32 / 1024.).clamp(0., 1.)
+            waveform[start..end]
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(0)
+                .min(1024)
+        })
+        .collect::<Vec<u16>>()
+        .into_iter()
+        .map({
+            let loudest = waveform.iter().copied().max().unwrap_or(0).min(1024);
+            move |peak| {
+                if loudest == 0 {
+                    0.
+                } else {
+                    (peak as f32 / loudest as f32).clamp(0., 1.)
+                }
+            }
         })
         .collect()
 }
@@ -123,7 +198,18 @@ impl Component for AudioMessage {
         let c = use_app_colors();
         let playback = use_playback(&self.item_key);
         let loading = use_state(|| false);
+        let speed = crate::utils::use_watch(&SPEED.1);
+        // While the finger scrubs: the fraction under it, and the bar's left
+        // edge on screen (moves come in screen coordinates).
+        let mut drag = use_state(|| None::<f32>);
+        let mut bar_left = use_state(|| 0f64);
+        let waveform = use_waveform(self.waveform.as_deref(), &self.source);
 
+        let bubble_bg = if self.is_me {
+            c.bubble_me_bg
+        } else {
+            c.surface_container
+        };
         let (text, muted, button_bg, button_fg, played_color, rest_color) = if self.is_me {
             (
                 c.bubble_me_text,
@@ -131,7 +217,8 @@ impl Component for AudioMessage {
                 c.bubble_me_text,
                 c.bubble_me_bg,
                 c.bubble_me_text,
-                c.timestamp_me,
+                // Faded, so the played part stands out.
+                crate::utils::const_values::mix(c.bubble_me_text, c.bubble_me_bg, 0.3),
             )
         } else {
             (
@@ -150,7 +237,9 @@ impl Component for AudioMessage {
             .map(|(_, d, _)| d)
             .filter(|&d| d > 0)
             .or(self.duration_ms);
-        let fraction = state.map_or(0., |(p, _, _)| played_fraction(p, duration_ms.unwrap_or(0)));
+        let fraction = drag.read().unwrap_or_else(|| {
+            state.map_or(0., |(p, _, _)| played_fraction(p, duration_ms.unwrap_or(0)))
+        });
 
         let guard = self.guard;
         let start = Starter {
@@ -174,27 +263,19 @@ impl Component for AudioMessage {
             }
         };
         let total_ms = duration_ms;
-        let on_seek = move |e: Event<PressEventData>| {
-            // Desktop plays outside the app: nothing to seek.
-            if !cfg!(target_os = "android") || !guard.allows() {
-                return;
-            }
-            let x = match &*e {
-                PressEventData::Mouse(m) => m.element_location.x,
-                PressEventData::Touch(t) => t.element_location.x,
-                _ => return,
-            };
+        // Desktop plays outside the app: nothing to seek.
+        let seekable = cfg!(target_os = "android") && total_ms.is_some();
+        let seek_to = move |f: f32| {
             let Some(total) = total_ms else {
                 return;
             };
-            let to = (seek_fraction(x, BAR_W) as f64 * total as f64) as u64;
+            let to = (f as f64 * total as f64) as u64;
             if playback.peek().is_some() {
                 player::seek(to);
             } else {
                 start.play(to);
             }
         };
-
         let button = rect()
             .center()
             .width(Size::px(BUTTON))
@@ -216,8 +297,7 @@ impl Component for AudioMessage {
                 .into_element()
             });
 
-        let heights = self
-            .waveform
+        let heights = waveform
             .as_deref()
             .map(|w| bar_heights(w, BARS))
             .unwrap_or_default();
@@ -255,14 +335,69 @@ impl Component for AudioMessage {
                 }))
                 .into_element()
         };
+        let seek_on_up = seek_to.clone();
         let bar = rect()
             .width(Size::px(BAR_W))
             .height(Size::px(BAR_H))
             .main_align(Alignment::Center)
-            .on_press(on_seek)
+            // The waveform has the touch: not the row (swipe to reply, long
+            // press) nor the timeline (scroll).
+            .on_touch_start(move |e: Event<TouchEventData>| {
+                if !seekable {
+                    return;
+                }
+                e.stop_propagation();
+                if !guard.allows() {
+                    return;
+                }
+                bar_left.set(e.global_location.x - e.element_location.x);
+                drag.set(Some(seek_fraction(e.element_location.x, BAR_W)));
+            })
+            .on_global_pointer_move(move |e: Event<PointerEventData>| {
+                if drag.peek().is_some() {
+                    let x = e.global_location().x - *bar_left.peek();
+                    drag.set(Some(seek_fraction(x, BAR_W)));
+                }
+            })
+            .on_global_pointer_up(move |_: Event<PointerEventData>| {
+                let released = *drag.peek();
+                if let Some(f) = released {
+                    drag.set(None);
+                    seek_on_up(f);
+                }
+            })
             .child(track);
 
-        let time = time_label(state.map(|(p, _, _)| p), duration_ms);
+        let shown_ms = match (*drag.read(), duration_ms) {
+            (Some(f), Some(total)) => Some((f as f64 * total as f64) as u64),
+            _ => state.map(|(p, _, _)| p),
+        };
+        let time = time_label(shown_ms, duration_ms);
+        let current_speed = *speed.read();
+        // Android only: desktop plays the file outside the app.
+        let speed_pill = cfg!(target_os = "android").then(|| {
+            rect()
+                .padding(Gaps::new(1., 7., 1., 7.))
+                .corner_radius(8.)
+                // A light tint of the play button's colour: readable on both bubbles.
+                .background(crate::utils::const_values::mix(button_bg, bubble_bg, 0.14))
+                .on_press(move |e: Event<PressEventData>| {
+                    e.stop_propagation();
+                    if !guard.allows() {
+                        return;
+                    }
+                    let next = next_speed(current_speed);
+                    SPEED.0.send_replace(next);
+                    player::set_speed(next);
+                })
+                .child(
+                    label()
+                        .text(speed_label(current_speed))
+                        .font_size(11.)
+                        .font_weight(FontWeight::MEDIUM)
+                        .color(text),
+                )
+        });
         rect()
             .vertical()
             .spacing(2.)
@@ -282,10 +417,21 @@ impl Component for AudioMessage {
                     .spacing(10.)
                     .child(button)
                     .child(
-                        rect()
-                            .vertical()
-                            .child(bar)
-                            .child(label().text(time).font_size(11.).color(muted)),
+                        rect().vertical().child(bar).child(
+                            rect()
+                                .horizontal()
+                                .width(Size::px(BAR_W))
+                                .content(Content::Flex)
+                                .cross_align(Alignment::Center)
+                                .child(
+                                    label()
+                                        .width(Size::flex(1.))
+                                        .text(time)
+                                        .font_size(11.)
+                                        .color(muted),
+                                )
+                                .maybe_child(speed_pill),
+                        ),
                     ),
             )
     }
@@ -334,7 +480,7 @@ impl Starter {
 /// The app's player; nothing to control on desktop (the file opens outside).
 mod player {
     #[cfg(target_os = "android")]
-    pub use crate::android::audio::{pause, seek};
+    pub use crate::android::audio::{pause, seek, set_speed};
 
     #[cfg(target_os = "android")]
     pub fn resume() {
@@ -347,6 +493,8 @@ mod player {
     pub fn resume() {}
     #[cfg(not(target_os = "android"))]
     pub fn seek(_position_ms: u64) {}
+    #[cfg(not(target_os = "android"))]
+    pub fn set_speed(_speed: f32) {}
 }
 
 #[cfg(test)]

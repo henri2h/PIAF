@@ -161,6 +161,95 @@ pub async fn send_attachment(
     }
 }
 
+/// Longest side of a photo sent without "Original quality".
+const MAX_SIDE: u32 = 2048;
+/// Smaller photos go as they are (unless they need rotating).
+const SMALL_ENOUGH: usize = 512 * 1024;
+
+/// A picked image made ready to send: turned upright (EXIF orientation) and
+/// stripped of its metadata (EXIF can hold where it was taken); unless
+/// `original`, shrunk to [`MAX_SIDE`] as JPEG. Also its size, for the event
+/// (clients lay it out before downloading it). GIFs and what can't be
+/// decoded go unchanged.
+pub async fn prepare_image(
+    name: String,
+    mime: mime::Mime,
+    bytes: Vec<u8>,
+    original: bool,
+) -> (
+    String,
+    mime::Mime,
+    Vec<u8>,
+    Option<matrix_sdk::attachment::AttachmentInfo>,
+) {
+    if mime.type_() != mime::IMAGE || mime.subtype() == mime::GIF {
+        return (name, mime, bytes, None);
+    }
+    let input = bytes.clone();
+    let prepared = tokio::task::spawn_blocking(move || shrink(&input, original)).await;
+    match prepared {
+        Ok(Some((out, width, height, encoded))) => {
+            use matrix_sdk::attachment::{AttachmentInfo, BaseImageInfo};
+            use matrix_sdk::ruma::UInt;
+            let info = AttachmentInfo::Image(BaseImageInfo {
+                width: Some(UInt::from(width)),
+                height: Some(UInt::from(height)),
+                size: UInt::new(out.len() as u64),
+                blurhash: None,
+                is_animated: Some(false),
+            });
+            let (name, mime) = match encoded {
+                Some((new_mime, ext)) if new_mime != mime => {
+                    let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+                    (format!("{stem}.{ext}"), new_mime)
+                }
+                _ => (name, mime),
+            };
+            tracing::debug!(before = bytes.len(), after = out.len(), "image prepared");
+            (name, mime, out, Some(info))
+        }
+        _ => (name, mime, bytes, None),
+    }
+}
+
+/// What [`shrink`] re-encoded to: type and file extension.
+type Encoded = Option<(mime::Mime, &'static str)>;
+
+/// `(bytes, width, height, re-encoded to)`; `None` to send as is.
+fn shrink(bytes: &[u8], original: bool) -> Option<(Vec<u8>, u32, u32, Encoded)> {
+    use image::{DynamicImage, ImageDecoder, ImageReader, metadata::Orientation};
+    let mut decoder = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    let upright = orientation == Orientation::NoTransforms;
+    img.apply_orientation(orientation);
+    let (w, h) = (img.width(), img.height());
+    let too_big = !original && (w.max(h) > MAX_SIDE || bytes.len() > SMALL_ENOUGH);
+    if upright && !too_big {
+        // Unchanged, but its size is still worth sending.
+        return Some((bytes.to_vec(), w, h, None));
+    }
+    if too_big && w.max(h) > MAX_SIDE {
+        img = img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);
+    }
+    let (w, h) = (img.width(), img.height());
+    let mut out = Vec::new();
+    // Transparency would turn black in a JPEG: PNG then.
+    if img.color().has_alpha() {
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .ok()?;
+        return Some((out, w, h, Some((mime::IMAGE_PNG, "png"))));
+    }
+    let quality = if original { 95 } else { 82 };
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+    img.to_rgb8().write_with_encoder(encoder).ok()?;
+    Some((out, w, h, Some((mime::IMAGE_JPEG, "jpg"))))
+}
+
 /// The relation of a message sent into the thread of `root`. The reply
 /// fallback (for clients without threads) points at the root.
 fn thread_reply(root: &str) -> Option<matrix_sdk::room::reply::Reply> {

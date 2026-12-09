@@ -6,6 +6,13 @@ mod android;
 #[cfg(not(target_os = "android"))]
 mod desktop;
 
+use freya::prelude::Gaps;
+
+/// Around a row's card (its highlight), inside the row.
+pub(super) fn card_inset() -> Gaps {
+    Gaps::new(2., 8., 2., 8.)
+}
+
 /// Opens the row's context menu; `true` when triggered by a pointer down.
 pub type OnMenu = std::rc::Rc<dyn Fn(bool)>;
 

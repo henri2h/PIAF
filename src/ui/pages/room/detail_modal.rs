@@ -7,7 +7,7 @@ use matrix_sdk_ui::timeline::{TimelineItem, TimelineItemContent};
 
 use crate::ui::components::{Avatar, Chip, adaptive_sheet};
 use crate::utils::queries::use_member_name;
-use crate::utils::{format_timestamp, id_color, use_app_colors};
+use crate::utils::{format_full_timestamp, format_timestamp, id_color, use_app_colors};
 
 use super::{Reaction, ReactionSender};
 
@@ -97,7 +97,7 @@ fn info_section(item: &Arc<TimelineItem>, c: crate::utils::const_values::AppColo
         return rect().into();
     };
     let mut rows = vec![
-        ("Sent", format_timestamp(event.timestamp())),
+        ("Sent", format_full_timestamp(event.timestamp())),
         (
             "From",
             format!(

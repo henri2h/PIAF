@@ -6,6 +6,7 @@ use crate::ui::pages::{
     bookmarks::BookmarksPage,
     feed::{DiscoverPage, FeedPage},
     home::HomePage,
+    join_room::{CreateSpacePage, JoinRoomPage},
     login::LoginPage,
     mailbox::{ArchivedPage, LowPriorityPage, RecontactPage},
     more::MorePage,
@@ -18,7 +19,7 @@ use crate::ui::pages::{
     room_media::RoomMediaPage,
     room_members::RoomMembers,
     room_search::RoomSearch,
-    room_settings::RoomSettings,
+    room_settings::{RoomEditPage, RoomSettings},
     search::SearchPage,
     settings::{
         Settings, SettingsAbout, SettingsAccount, SettingsAdvanced, SettingsAppearance,
@@ -63,6 +64,10 @@ pub enum Route {
         NewGroup,
         #[route("/new-group/config")]
         NewGroupConfig,
+        #[route("/join")]
+        JoinRoomPage,
+        #[route("/new-space")]
+        CreateSpacePage,
         #[route("/pending-dm/:user_id")]
         PendingDm { user_id: String },
         #[route("/pending-group")]
@@ -73,6 +78,8 @@ pub enum Route {
         RoomSearch { room_id: String },
         #[route("/room/:room_id/settings")]
         RoomSettings { room_id: String },
+        #[route("/room/:room_id/edit")]
+        RoomEditPage { room_id: String },
         #[route("/room/:room_id/media")]
         RoomMediaPage { room_id: String },
         #[route("/room/:room_id/members")]

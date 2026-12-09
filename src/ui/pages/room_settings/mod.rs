@@ -22,9 +22,13 @@ use crate::utils::use_app_colors;
 use crate::{Route, WIDE_MODE};
 
 mod action_buttons;
+mod admin;
+mod edit;
 mod notif_mode_selector;
 mod topic;
 use action_buttons::{Action, action_buttons};
+use admin::AdminSection;
+pub use edit::RoomEditPage;
 use notif_mode_selector::{load_notif_mode, notif_icon, notif_sheet, notif_short_label};
 use topic::RoomTopic;
 
@@ -44,20 +48,35 @@ struct RoomInfo {
     avatar_url: Option<String>,
     bridge: Option<BridgeInfo>,
     can_invite: bool,
+    /// May change the name, topic or picture (the pencil).
+    can_edit: bool,
+    /// The Settings section's, loaded with the rest: the page shows once
+    /// complete instead of growing as parts arrive.
+    admin: Option<crate::utils::room_admin::Admin>,
+    loaded: bool,
 }
 
 impl RoomInfo {
     async fn load(room: Room) -> Self {
         let me = crate::utils::matrix::my_user_id()
             .and_then(|id| matrix_sdk::ruma::UserId::parse(id).ok());
-        let can_invite = match me {
+        let can_invite = match &me {
             Some(me) => room
-                .get_member_no_sync(&me)
+                .get_member_no_sync(me)
                 .await
                 .ok()
                 .flatten()
                 .is_some_and(|m| m.can_invite()),
             None => false,
+        };
+        let can_edit = match (&me, room.power_levels().await) {
+            (Some(me), Ok(levels)) => {
+                use matrix_sdk::ruma::events::StateEventType::{RoomAvatar, RoomName, RoomTopic};
+                [RoomName, RoomTopic, RoomAvatar]
+                    .into_iter()
+                    .any(|t| levels.user_can_send_state(me, t))
+            }
+            _ => false,
         };
         Self {
             name: room
@@ -72,6 +91,11 @@ impl RoomInfo {
             avatar_url: room.avatar_url().map(|u| u.to_string()),
             bridge: bridges::bridge_info(&room).await,
             can_invite,
+            can_edit,
+            admin: crate::utils::room_admin::load(room.room_id().to_string())
+                .await
+                .ok(),
+            loaded: true,
         }
     }
 }
@@ -120,6 +144,16 @@ impl Component for RoomSettings {
         });
 
         let info = info.read();
+        // Nothing but the bar until everything is loaded (a few ms from the
+        // store): drawn empty first, the page jumped as each part arrived.
+        if !info.loaded {
+            return rect()
+                .expanded()
+                .vertical()
+                .background(c.surface)
+                .child(TopAppBar::new("Room info"))
+                .into_element();
+        }
 
         // The room's own picture (a DM without one shows the other user's
         // avatar, which doesn't open).
@@ -137,7 +171,19 @@ impl Component for RoomSettings {
             .vertical()
             .content(Content::Flex)
             .background(c.surface)
-            .child(TopAppBar::new("Room info"))
+            .child({
+                let bar = TopAppBar::new("Room info");
+                if info.can_edit {
+                    let room_id = room_id.clone();
+                    bar.action(freya_icons::lucide::pencil(), move || {
+                        push(Route::RoomEditPage {
+                            room_id: room_id.clone(),
+                        })
+                    })
+                } else {
+                    bar
+                }
+            })
             .child(
                 ScrollView::new_controlled(scroll)
                     .width(Size::fill())
@@ -150,6 +196,10 @@ impl Component for RoomSettings {
                             .child(action_buttons(actions, c))
                             .maybe_child(info.bridge.as_ref().map(|b| bridge_row(b, c)))
                             .child(members_section(&room_id, &info, user_popup, c))
+                            .maybe_child(info.admin.clone().map(|admin| AdminSection {
+                                room_id: room_id.clone(),
+                                loaded: admin,
+                            }))
                             .child(advanced_section(&room_id, &info, copied, c))
                             .child(leave_row(*leaving.read(), confirm_leave, c)),
                     ),

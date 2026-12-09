@@ -13,6 +13,7 @@ pub(super) fn hover_bar(
     on_react: impl Fn(String) + Clone + 'static,
     mut on_reply: impl FnMut() + 'static,
     mut on_more: impl FnMut() + 'static,
+    mut on_all_emojis: impl FnMut() + 'static,
 ) -> Element {
     rect()
         .horizontal()
@@ -35,6 +36,13 @@ pub(super) fn hover_bar(
                 .child(label().text(*emoji).font_size(15.))
                 .hoverable(Size::px(BUTTON), Size::px(BUTTON), BUTTON / 2.)
         }))
+        .child(
+            IconButton::new(freya_icons::lucide::smile_plus(), c.on_surface, move |_| {
+                on_all_emojis()
+            })
+            .tooltip("React")
+            .size(BUTTON, 16.),
+        )
         .child(
             IconButton::new(freya_icons::lucide::reply(), c.on_surface, move |_| {
                 on_reply()

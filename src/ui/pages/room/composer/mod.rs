@@ -9,6 +9,7 @@ mod mentions;
 mod poll_form;
 mod preview;
 mod send;
+mod shared;
 mod voice;
 
 use std::cell::RefCell;
@@ -20,7 +21,7 @@ use freya::prelude::*;
 use freya::text_edit::*;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::ui::components::{IconButton, slot, use_fade, use_fading};
+use crate::ui::components::{EmojiPicker, IconButton, slot, use_fade, use_fading};
 use crate::utils::drafts;
 use crate::utils::haptics::{self, Haptic};
 use crate::utils::ime_edit::{Composing, finish_composition};
@@ -39,6 +40,7 @@ use mentions::{suggestion_list, use_mentions};
 use poll_form::PollForm;
 use preview::{AttachmentPreview, PendingAttachment};
 use send::Sender;
+use shared::use_shared_content;
 use voice::{RecordingBar, mic_button, use_voice_recorder};
 
 /// The message composer. Reply / edit state comes from the room's
@@ -73,6 +75,22 @@ fn set_text(mut editable: UseEditable, text: String, cursor: usize) {
     );
 }
 
+/// Types `inserted` at the cursor (the desktop emoji button).
+fn insert_at_cursor(editable: UseEditable, inserted: &str) {
+    let (text, cursor) = {
+        let editor = editable.editor().peek();
+        let text = editor.rope().to_string();
+        let cursor = editor.cursor_pos();
+        let head = mentions::utf16_prefix(&text, cursor);
+        let tail = &text[head.len()..];
+        (
+            format!("{head}{inserted}{tail}"),
+            cursor + inserted.encode_utf16().count(),
+        )
+    };
+    set_text(editable, text, cursor);
+}
+
 impl Component for ComposeBar {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
@@ -101,8 +119,11 @@ impl Component for ComposeBar {
         let mut attach_sheet_open = use_state(|| false);
         // The poll form (from the attach sheet, or its own button on desktop).
         let mut poll_open = use_state(|| false);
+        // Desktop: the emoji picker (Android types emojis from its keyboard).
+        let mut emoji_open = use_state(|| false);
 
         let draft_gen = use_draft(editable, &draft_key, editing);
+        use_shared_content(&room_id, thread_root.is_some(), editable, pending);
 
         let is_editing = editing.read().is_some();
         let is_replying = reply_to.read().is_some();
@@ -329,6 +350,18 @@ impl Component for ComposeBar {
                 }
                 .into_element()
             })))
+            .child(slot(emoji_open().then(|| {
+                EmojiPicker {
+                    title: "Emoji",
+                    on_pick: EventHandler::new(move |emoji: String| {
+                        insert_at_cursor(editable, &emoji);
+                        emoji_open.set(false);
+                        a11y_id.request_focus();
+                    }),
+                    on_close: EventHandler::new(move |_| emoji_open.set(false)),
+                }
+                .into_element()
+            })))
             .child(slot(pending.read().is_some().then(|| {
                 AttachmentPreview {
                     room_id: room_id.clone(),
@@ -390,6 +423,15 @@ impl Component for ComposeBar {
                                             move |_| poll_open.set(true),
                                         )
                                         .tooltip("Create a poll")
+                                        .size(40., 20.)
+                                    }))
+                                    .maybe_child((!cfg!(target_os = "android")).then(|| {
+                                        IconButton::new(
+                                            freya_icons::lucide::smile(),
+                                            c.on_surface_variant,
+                                            move |_| emoji_open.set(true),
+                                        )
+                                        .tooltip("Emoji")
                                         .size(40., 20.)
                                     }))
                                     .child(text_area)

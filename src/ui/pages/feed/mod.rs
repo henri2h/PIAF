@@ -148,7 +148,9 @@ impl Component for FeedPage {
                             content_h.set_if_modified(e.area.height());
                         })
                         .children(cards)
-                        .maybe_child(footer),
+                        .maybe_child(footer)
+                        // The last card scrolls clear of the new post button.
+                        .child(rect().height(Size::px(crate::ui::components::FAB_CLEARANCE))),
                 )
                 .into_element()
         };
@@ -180,6 +182,17 @@ impl Component for FeedPage {
                     .height(Size::flex(1.))
                     .child(body),
             )
+            // Posting happens on my profile (its composer): opened from here.
+            .maybe_child(feed.ready.then(|| {
+                crate::ui::components::fab(
+                    freya_icons::lucide::pencil(),
+                    "New post",
+                    c,
+                    1.,
+                    false,
+                    open_my_profile,
+                )
+            }))
             .maybe_child(viewer)
     }
 }

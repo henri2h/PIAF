@@ -13,6 +13,28 @@ const SWIPE_SLOP: f64 = 8.0;
 /// ~27° of horizontal): a thumb scrolling at an angle must not swipe a row.
 const SWIPE_RATIO: f64 = 2.0;
 const SNAP_BACK_MS: u64 = 420;
+/// Past a side's furthest travel the row keeps following the finger, this
+/// much slower (a rubber band), instead of stopping dead under it.
+const OVERDRAG: f64 = 0.25;
+
+/// The row's offset for a finger `dx` from where the swipe started.
+fn follow(dx: f64, bounds: SwipeBounds) -> f32 {
+    let max = if dx >= 0. {
+        bounds.max_right
+    } else {
+        bounds.max_left
+    };
+    if max <= 0. {
+        return 0.;
+    }
+    let travel = dx.abs();
+    let eased = if travel <= max {
+        travel
+    } else {
+        max + (travel - max) * OVERDRAG
+    };
+    (eased * dx.signum()) as f32
+}
 
 /// Underdamped spring from 0 to 1: a slight overshoot past rest, then settles.
 fn spring(t: f32, _: Ease) -> f32 {
@@ -132,7 +154,7 @@ impl Swipe {
         }
 
         let dx = location.x - self.start.peek().map_or(location.x, |(x, _)| x);
-        let value = dx.clamp(-bounds.max_left, bounds.max_right) as f32;
+        let value = follow(dx, bounds);
         offset.set(value);
         let past = value.abs() > bounds.commit;
         if past != *armed.peek() {

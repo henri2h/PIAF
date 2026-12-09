@@ -5,7 +5,7 @@ use crate::utils::prefs::BoolPref;
 
 /// A settings row with a switch. `on_change` gets each new value the user
 /// sets; a new `value` from the caller (a reload) moves the switch.
-pub(super) struct SwitchRow {
+pub(crate) struct SwitchRow {
     pub title: &'static str,
     pub supporting: Option<&'static str>,
     pub value: bool,

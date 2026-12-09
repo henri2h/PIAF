@@ -45,10 +45,8 @@ impl Component for Layout {
 
         let route = use_route::<Route>();
         // A tapped notification opens its room once the session is restored.
-        crate::app::navigation::use_open_room_requests(!matches!(
-            route,
-            Route::WelcomePage | Route::LoginPage
-        ));
+        let ready = !matches!(route, Route::WelcomePage | Route::LoginPage);
+        crate::app::navigation::use_open_room_requests(ready);
         let insets = *use_insets().read();
         // Tabs only on the top-level pages: conversations and their pages get
         // the full height, and the keyboard covers the tab bar's spot anyway.
@@ -72,6 +70,7 @@ impl Component for Layout {
                     | Route::ThreadPage { .. }
                     | Route::RoomSearch { .. }
                     | Route::RoomSettings { .. }
+                    | Route::RoomEditPage { .. }
                     | Route::RoomMediaPage { .. }
                     | Route::RoomMembers { .. }
                     | Route::RoomInvite { .. }
@@ -84,6 +83,8 @@ impl Component for Layout {
                     | Route::NotePage { .. }
                     | Route::NewGroup
                     | Route::NewGroupConfig
+                    | Route::JoinRoomPage
+                    | Route::CreateSpacePage
             );
         // Keep the content above the keyboard and the system navigation bar
         // (the tab bar pads itself for the latter).
@@ -106,6 +107,8 @@ impl Component for Layout {
             .native_router()
             .child(ContextMenuViewer::new())
             .child(crate::ui::components::VerificationSheet)
+            // Content shared from other apps: which room it goes to.
+            .child(crate::ui::components::ShareTarget { ready })
             .on_global_key_down(move |e: Event<KeyboardEventData>| {
                 if e.key == Key::Named(NamedKey::BrowserBack)
                     && !crate::app::navigation::BACK_CALLBACK

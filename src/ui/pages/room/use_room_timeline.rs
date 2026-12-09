@@ -4,6 +4,7 @@ use std::sync::Arc;
 use freya::prelude::*;
 use matrix_sdk_ui::timeline::{EmbeddedEvent, TimelineItem, VirtualTimelineItem};
 
+use super::message_row::shows_row;
 use super::focus::row_key;
 use super::timeline_task::{TimelineEvents, TimelineHandle, TimelineMode, spawn_timeline};
 use super::timeline_view::scroll_anchor::left_at;
@@ -235,8 +236,8 @@ impl MarkerPin {
         };
         if !self.decided {
             match items.iter().position(is_marker) {
-                // After the last message: nothing is new.
-                Some(idx) if idx + 1 < items.len() => {
+                // After the last shown row: nothing is new.
+                Some(idx) if items[idx + 1..].iter().any(|i| shows_row(i)) => {
                     let after = idx.checked_sub(1).map(|prev| row_key(&items[prev]));
                     self.pin = Some((after, items[idx].clone()));
                     self.decided = true;
@@ -268,6 +269,10 @@ fn read_marker_focus(items: &[Arc<TimelineItem>], has_unread: bool) -> Option<Pe
     let marker = items
         .iter()
         .position(|item| matches!(item.as_virtual(), Some(VirtualTimelineItem::ReadMarker)));
+    // Only events no row shows after it: nothing new to open at.
+    if marker.is_some_and(|idx| !items[idx + 1..].iter().any(|i| shows_row(i))) {
+        return None;
+    }
     match open_at(marker, items.len(), has_unread) {
         OpenAt::Marker(idx) => Some(PendingFocus {
             key: row_key(&items[idx]),

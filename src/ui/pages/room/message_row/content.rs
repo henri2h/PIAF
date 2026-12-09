@@ -52,6 +52,9 @@ pub(super) struct ContentCtx<'a> {
     pub guard: PressGuard,
     /// Width of pictures and videos (wider in a feed card than a bubble).
     pub media_w: f32,
+    /// A picture's caption from the edges: a bubble's padding (the picture
+    /// fills the bubble); none in a feed card, aligned with its text.
+    pub caption_inset: f32,
 }
 
 /// Body of a message bubble; `None` for message types not shown.
@@ -69,6 +72,7 @@ pub(super) fn message_content(
         mut image_viewer,
         guard,
         media_w,
+        caption_inset,
     } = cx;
     let text_color = if is_me {
         c.bubble_me_text
@@ -157,10 +161,11 @@ pub(super) fn message_content(
                     .hoverable(Size::px(w), Size::px(h), 0.),
                 )
                 // The image fills the bubble edge to edge; its caption keeps the padding.
-                .maybe_child(
-                    cap_view(caption(body, img.filename.as_deref()))
-                        .map(|cap| rect().padding(Gaps::new(0., 12., 0., 12.)).child(cap)),
-                )
+                .maybe_child(cap_view(caption(body, img.filename.as_deref())).map(|cap| {
+                    rect()
+                        .padding(Gaps::new(0., caption_inset, 0., caption_inset))
+                        .child(cap)
+                }))
                 .into_element()
         }
         MessageType::File(f) => with_caption(
@@ -216,7 +221,13 @@ pub(super) fn message_content(
                     guard,
                 }
                 .into_element(),
-                cap_view(caption(body, a.filename.as_deref())),
+                // A voice message's body is its name ("Voice message.ogg"), never a caption.
+                cap_view(
+                    a.voice
+                        .is_none()
+                        .then(|| caption(body, a.filename.as_deref()))
+                        .flatten(),
+                ),
             )
         }
         MessageType::Video(v) => {
@@ -330,7 +341,7 @@ pub(super) fn message_content(
                     video,
                     cap.map(|cap| {
                         rect()
-                            .padding(Gaps::new(0., 12., 0., 12.))
+                            .padding(Gaps::new(0., caption_inset, 0., caption_inset))
                             .child(cap)
                             .into_element()
                     }),

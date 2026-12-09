@@ -59,6 +59,7 @@ impl RowInteraction {
         let hover_actions =
             (opacity > 0.).then(|| hover_action_buttons(c, &room_id).opacity(opacity));
         outer
+            .padding(super::card_inset())
             .on_secondary_down(move |_| on_menu(true))
             .on_pointer_over(move |_| {
                 if !*hovered.peek() {

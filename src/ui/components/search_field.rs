@@ -307,12 +307,16 @@ impl Component for SearchField {
             // A form's fields: only on the one being typed in (a grid of
             // them would be crosses everywhere).
             .maybe_child((!is_empty && (is_focused || !wrap)).then(|| {
-                IconButton::new(freya_icons::lucide::x(), c.on_surface_variant, move |_| {
-                    value.set(String::new());
-                    a11y_id.request_focus();
-                })
-                .tooltip("Clear")
-                .size(40., 20.)
+                // A line's height in the layout (the button overflows it):
+                // otherwise a form's field grows when the button appears.
+                rect().height(Size::px(24.)).center().child(
+                    IconButton::new(freya_icons::lucide::x(), c.on_surface_variant, move |_| {
+                        value.set(String::new());
+                        a11y_id.request_focus();
+                    })
+                    .tooltip("Clear")
+                    .size(40., 20.),
+                )
             }))
     }
 }

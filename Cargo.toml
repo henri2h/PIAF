@@ -12,6 +12,9 @@ hotreload = ["freya/hotreload"]
 perf-overlay = []
 
 [dependencies]
+emojis = "0.9"
+# Shrinking photos before sending (Freya already builds it).
+image = "0.25"
 freya = { git = "https://github.com/henri2h/freya", branch = "henri2h/momentum", features = [
   "sdk",
   "router",

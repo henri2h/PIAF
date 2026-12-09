@@ -4,6 +4,7 @@ mod background_sync;
 pub mod ime;
 mod jni_push;
 pub mod share;
+mod share_intent;
 pub mod tls;
 pub mod video;
 

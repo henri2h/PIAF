@@ -28,6 +28,13 @@ impl Component for ActiveRoomPanel {
                     .child(RoomSettings { room_id })
                     .into_element();
             }
+            Route::RoomEditPage { room_id } => {
+                return rect()
+                    .key(format!("edit-{room_id}"))
+                    .expanded()
+                    .child(crate::ui::pages::room_settings::RoomEditPage { room_id })
+                    .into_element();
+            }
             Route::RoomMembers { room_id } => {
                 return rect()
                     .key(format!("members-{room_id}"))

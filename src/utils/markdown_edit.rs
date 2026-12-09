@@ -403,13 +403,24 @@ fn scan_inline(line: &str, from: usize, table: bool, out: &mut LineStyle) {
 /// previews. Code fences aren't known line by line: their text is kept.
 pub fn plain(line: &str) -> String {
     let style = style_line(line);
+    let table = style.block == Block::Table;
     let mut out = String::new();
-    for run in style.runs.iter().filter(|r| !r.style.marker) {
-        out.push_str(&line[run.range.clone()]);
+    for run in &style.runs {
+        let text = &line[run.range.clone()];
+        if !run.style.marker {
+            out.push_str(text);
+        } else if table && text.contains('|') {
+            out.push('|');
+        }
     }
-    // A table's cells run together without their pipes: keep them apart.
-    if style.block == Block::Table {
-        return out.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A table's cells, apart: "Bread, 2", not "Bread 2" (a cell may hold spaces).
+    if table {
+        return out
+            .split('|')
+            .map(|cell| cell.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|cell| !cell.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
     }
     out
 }

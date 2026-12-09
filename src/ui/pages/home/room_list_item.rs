@@ -60,7 +60,7 @@ impl Component for RoomListItem {
             .clone()
             .unwrap_or((String::new(), SenderPrefix::None));
         let sender_id = match &prefix {
-            SenderPrefix::Other(uid) | SenderPrefix::Inviter(uid) => uid.as_str(),
+            SenderPrefix::Other(uid) | SenderPrefix::Actor(uid) => uid.as_str(),
             _ => "",
         };
         let sender_name = use_member_name(&room_id, sender_id);
@@ -164,7 +164,8 @@ impl Component for RoomListItem {
             .key(room_id.clone())
             .height(Size::px(ROOM_ROW_HEIGHT))
             .width(Size::fill())
-            .padding(Gaps::new(2., 8., 2., 8.))
+            // Its padding comes from `attach`: on Android the swipe spans the
+            // whole row, edge to edge.
             .on_press(move |_| {
                 if interaction.allows_press() {
                     navigate_to_room(room_id_nav.clone());

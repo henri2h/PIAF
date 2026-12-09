@@ -49,6 +49,7 @@ enum Cmd {
     Resume(Option<u64>),
     Pause,
     Seek(u64),
+    Speed(f32),
 }
 
 static STATE: LazyLock<watch::Sender<PlayerState>> =
@@ -106,6 +107,52 @@ pub fn pause() {
 
 pub fn seek(position_ms: u64) {
     send(Cmd::Seek(position_ms));
+}
+
+/// The playback speed, app-wide (kept for the next clips).
+pub fn set_speed(speed: f32) {
+    send(Cmd::Speed(speed));
+}
+
+/// Slices in a computed waveform (the bubble draws fewer bars from them).
+const WAVEFORM_BINS: i32 = 100;
+
+/// The waveform of a clip sent without one (0..=1024 per slice), decoded on
+/// a thread of its own (not the player's: a long clip takes a while).
+pub async fn waveform(bytes: Vec<u8>) -> Option<Vec<u16>> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let computed = (|| {
+            let vm = JAVA_VM.get()?;
+            let mut env = vm.attach_current_thread().ok()?;
+            env.with_local_frame(8, |env| -> jni::errors::Result<Option<Vec<u16>>> {
+                let class = class(env, PLAYER)?;
+                let jbytes = env.byte_array_from_slice(&bytes)?;
+                let value = env
+                    .call_static_method(
+                        &class,
+                        "waveform",
+                        "([BI)[I",
+                        &[JValue::Object(&jbytes), JValue::Int(WAVEFORM_BINS)],
+                    )?
+                    .l()?;
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let array = JIntArray::from(value);
+                let len = env.get_array_length(&array)? as usize;
+                let mut buf = vec![0i32; len];
+                env.get_int_array_region(&array, 0, &mut buf)?;
+                Ok(Some(
+                    buf.into_iter().map(|v| v.clamp(0, 1024) as u16).collect(),
+                ))
+            })
+            .ok()
+            .flatten()
+        })();
+        let _ = tx.send(computed);
+    });
+    rx.await.ok().flatten()
 }
 
 fn run(rx: mpsc::Receiver<Cmd>) {
@@ -204,6 +251,17 @@ fn handle(env: &mut JNIEnv, cmd: Cmd) -> bool {
         Cmd::Pause => {
             let _ = call(env, PLAYER, "pause", "()V", &[], |_, v| v.v());
             true
+        }
+        Cmd::Speed(speed) => {
+            let _ = call(
+                env,
+                PLAYER,
+                "setSpeed",
+                "(F)V",
+                &[JValue::Float(speed)],
+                |_, v| v.v(),
+            );
+            false
         }
         Cmd::Seek(position) => {
             let _ = call(

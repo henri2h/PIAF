@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod const_values;
 pub mod debounced_search;
 pub mod device_name;
+pub mod directory;
 pub mod drafts;
 pub mod haptics;
 pub mod history_prefetch;
@@ -33,10 +34,12 @@ pub mod reactions;
 pub mod recent_searches;
 pub mod recovery;
 pub mod room_actions;
+pub mod room_admin;
 pub mod room_list;
 pub mod room_mailbox;
 pub mod room_preview;
 pub mod room_search;
+pub mod share_intent;
 pub mod social;
 pub mod spaces;
 pub mod store;
@@ -54,7 +57,8 @@ pub use hooks::{
     use_watch_tick,
 };
 pub use time::{
-    format_date_key, format_date_label, format_full_timestamp, format_ms, format_timestamp,
+    format_date_key, format_date_label, format_full_timestamp, format_ms, format_time_of_day,
+    format_timestamp,
 };
 
 #[derive(Clone, Debug, PartialEq)]

@@ -15,12 +15,23 @@ use crate::utils::const_values::AppColors;
 use crate::utils::haptics::{self, Haptic};
 use crate::utils::social::feed::{self, FeedPost};
 use crate::utils::social::post::{PostContent, Repost};
-use crate::utils::social::{SocialKind, ids};
+use crate::utils::social::{SocialKind, ids, repost};
 use crate::utils::{format_timestamp, id_color, use_app_colors};
 
 const AVATAR: f32 = 40.;
 /// Pictures fill a phone-width card (bubbles keep theirs at 240).
 pub(super) const MEDIA_W: f32 = 360.;
+
+/// The cards' inner width last measured (f32 bits, 0 before any): pictures
+/// fill it, and cards mounted later start at it (no jump).
+static CARD_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn known_card_w() -> f32 {
+    match CARD_W.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => MEDIA_W,
+        bits => f32::from_bits(bits),
+    }
+}
 
 #[derive(PartialEq)]
 pub(crate) struct PostCard {
@@ -35,6 +46,10 @@ pub(crate) struct PostCard {
 impl Component for PostCard {
     fn render(&self) -> impl IntoElement {
         let c = use_app_colors();
+        // Repost: running, then what went wrong (the 🔁 echo shows success).
+        let reposting = use_state(|| false);
+        let mut media_w = use_state(known_card_w);
+        let repost_error = use_state(|| None::<String>);
         let Some(event) = self.post.item.as_event() else {
             return rect().into_element();
         };
@@ -50,9 +65,15 @@ impl Component for PostCard {
         let sender = crate::utils::room_preview::sender_name(event);
 
         let body = match (PostContent::from_item(event), &msg_like.kind) {
-            (Some(content), _) => {
-                post_body(&content, &room_id, &item_key, &sender, self.image_viewer, c)
-            }
+            (Some(content), _) => post_body(
+                &content,
+                &room_id,
+                &item_key,
+                &sender,
+                self.image_viewer,
+                *media_w.read(),
+                c,
+            ),
             (None, MsgLikeKind::Poll(poll)) => {
                 let room_id = room_id.clone();
                 post_poll(
@@ -80,14 +101,33 @@ impl Component for PostCard {
             .padding(Gaps::new(14., 16., 6., 16.))
             .spacing(10.)
             .child(header(event, &self.post, &sender, self.links_profile, c))
-            .child(body)
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .on_sized(move |e: Event<SizedEventData>| {
+                        let w = e.area.width().floor();
+                        if w > 0. && (w - *media_w.peek()).abs() >= 1. {
+                            CARD_W.store(w.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                            media_w.set(w);
+                        }
+                    })
+                    .child(body),
+            )
             .child(footer(
                 msg_like,
                 &room_id,
                 event_id.as_deref(),
                 open.clone(),
+                (reposting, repost_error),
                 c,
-            ));
+            ))
+            .maybe_child(repost_error.read().clone().map(|e| {
+                label()
+                    .width(Size::fill())
+                    .text(e)
+                    .font_size(13.)
+                    .color(c.error)
+            }));
         if let Some(open) = open {
             card = card.on_press(move |_| open());
         }
@@ -180,6 +220,7 @@ fn post_body(
     item_key: &str,
     sender: &str,
     image_viewer: State<Option<String>>,
+    media_w: f32,
     c: AppColors,
 ) -> Element {
     let own = |msgtype| {
@@ -189,7 +230,7 @@ fn post_body(
             item_key.to_string(),
             sender,
             image_viewer,
-            MEDIA_W,
+            media_w,
             c,
         )
     };
@@ -217,6 +258,7 @@ fn post_body(
             room_id,
             item_key,
             image_viewer,
+            media_w,
             c,
         ))
         .into_element()
@@ -229,6 +271,7 @@ fn reposted(
     room_id: &str,
     item_key: &str,
     image_viewer: State<Option<String>>,
+    media_w: f32,
     c: AppColors,
 ) -> Element {
     let author = repost
@@ -242,7 +285,7 @@ fn reposted(
             format!("{item_key}-repost"),
             &author,
             image_viewer,
-            MEDIA_W - 26.,
+            media_w - 26.,
             c,
         )
     });
@@ -276,9 +319,19 @@ fn footer(
     room_id: &str,
     event_id: Option<&str>,
     open: Option<impl FnMut() + Clone + 'static>,
+    (mut reposting, mut repost_error): (State<bool>, State<Option<String>>),
     c: AppColors,
 ) -> Element {
     let me = crate::utils::matrix::my_user_id();
+    let by_me = |key: &str| {
+        me.as_deref().is_some_and(|me| {
+            msg_like
+                .reactions
+                .get(key)
+                .is_some_and(|by| by.keys().any(|u| u.as_str() == me))
+        })
+    };
+    let reposted = by_me(ids::REPOST_REACTION);
     let count = |key: &str| msg_like.reactions.get(key).map_or(0, |by| by.len());
     let liked = me.as_deref().is_some_and(|me| {
         msg_like
@@ -297,12 +350,9 @@ fn footer(
         let target = event_id.map(|e| (room_id.to_string(), e.to_string()));
         action(
             freya_icons::lucide::thumbs_up(),
-            counted(likes, "Like"),
-            if liked {
-                c.primary
-            } else {
-                c.on_surface_variant
-            },
+            counted(likes, if liked { "Liked" } else { "Like" }),
+            liked,
+            c,
             target.map(|(room_id, event_id)| {
                 move || {
                     haptics::play(Haptic::Click);
@@ -314,9 +364,50 @@ fn footer(
     let comment = action(
         freya_icons::lucide::message_circle(),
         counted(comments as usize, "Comment"),
-        c.on_surface_variant,
+        false,
+        c,
         open,
     );
+    // Public posts only: a repost copies the post to my followers.
+    let repost = (reposted || repost::can_repost(room_id)).then(|| {
+        let busy = *reposting.read();
+        let target = event_id
+            .filter(|_| !reposted && !busy)
+            .map(|e| (room_id.to_string(), e.to_string()));
+        action(
+            freya_icons::lucide::repeat_2(),
+            counted(
+                reposts,
+                if reposted {
+                    "Reposted"
+                } else if busy {
+                    "Reposting…"
+                } else {
+                    "Repost"
+                },
+            ),
+            reposted,
+            c,
+            target.map(|(room_id, event_id)| {
+                move || {
+                    haptics::play(Haptic::Click);
+                    reposting.set(true);
+                    repost_error.set(None);
+                    let task =
+                        crate::utils::on_tokio(repost::repost(room_id.clone(), event_id.clone()));
+                    spawn(async move {
+                        let result = task.await;
+                        reposting.set(false);
+                        match result {
+                            Some(Ok(())) => {}
+                            Some(Err(e)) => repost_error.set(Some(e)),
+                            None => repost_error.set(Some("Couldn't repost".into())),
+                        }
+                    });
+                }
+            }),
+        )
+    });
     rect()
         .horizontal()
         .width(Size::fill())
@@ -324,12 +415,16 @@ fn footer(
         .spacing(4.)
         .child(like)
         .child(comment)
-        .maybe_child((reposts > 0).then(|| {
-            label()
-                .text(format!("{} {reposts}", ids::REPOST_REACTION))
-                .font_size(13.)
-                .color(c.on_surface_muted)
-        }))
+        .maybe_child(repost)
+        // Reposts of a post that can't be reposted from here: the count.
+        .maybe_child(
+            (reposts > 0 && !reposted && !repost::can_repost(room_id)).then(|| {
+                label()
+                    .text(format!("{} {reposts}", ids::REPOST_REACTION))
+                    .font_size(13.)
+                    .color(c.on_surface_muted)
+            }),
+        )
         .into_element()
 }
 
@@ -341,18 +436,27 @@ fn counted(n: usize, label: &str) -> String {
     }
 }
 
-/// A pill-shaped action: icon and label; disabled without `on_press`.
+/// A pill-shaped action: icon and label, tinted when `active` (liked,
+/// reposted); disabled without `on_press`.
 fn action(
     icon: bytes::Bytes,
     text: String,
-    color: (u8, u8, u8),
+    active: bool,
+    c: AppColors,
     on_press: Option<impl FnMut() + 'static>,
 ) -> Element {
+    let color = if active {
+        c.on_primary_container
+    } else {
+        c.on_surface_variant
+    };
     let mut button = rect()
         .horizontal()
         .cross_align(Alignment::Center)
         .spacing(6.)
         .padding(Gaps::new(8., 12., 8., 10.))
+        .corner_radius(18.)
+        .maybe(active, |r| r.background(c.primary_container))
         .child(
             SvgViewer::new(icon)
                 .width(Size::px(18.))

@@ -33,6 +33,7 @@ pub fn message_body(msgtype: &MessageType) -> Option<String> {
         MessageType::Emote(e) => format!("* {}", e.body),
         MessageType::Image(_) => "📷 Image".to_string(),
         MessageType::File(_) => "📎 File".to_string(),
+        MessageType::Audio(a) if a.voice.is_some() => "🎤 Voice message".to_string(),
         MessageType::Audio(_) => "🎵 Audio".to_string(),
         MessageType::Video(_) => "🎬 Video".to_string(),
         MessageType::Location(_) => "📍 Location".to_string(),
@@ -74,7 +75,7 @@ fn fallback_preview(raw: &Raw<AnySyncTimelineEvent>) -> Option<(String, String)>
     let body = match kind {
         "m.sticker" => "🎉 Sticker",
         "m.call.invite" | "m.call.answer" | "m.call.hangup" => "📞 Call",
-        "m.room.member" => "Activity",
+        "m.room.member" => "Membership changed",
         "m.poll.start" | "org.matrix.msc3381.poll.start" => "📊 Poll",
         "m.location" | "org.matrix.msc3488.location" => "📍 Location",
         "m.room.tombstone" => "🚪 Room upgraded",
@@ -117,8 +118,76 @@ pub enum SenderPrefix {
     None,
     Me,
     Other(String),
-    /// Who sent the invite: "<name> invited you".
-    Inviter(String),
+    /// The sentence's subject: "<name> invited you", "<name> joined".
+    Actor(String),
+    /// "You joined", "You changed your name".
+    You,
+}
+
+/// A membership change as a sentence: the body follows its subject
+/// ("joined", "invited Bob", "changed their name to Bob"), never "Activity".
+fn membership_preview(
+    raw: &Raw<AnySyncTimelineEvent>,
+    my_user_id: Option<&str>,
+) -> Option<(String, SenderPrefix)> {
+    let val = raw.deserialize_as::<serde_json::Value>().ok()?;
+    if val.get("type")?.as_str()? != "m.room.member" {
+        return None;
+    }
+    let sender = val.get("sender")?.as_str()?;
+    let target = val.get("state_key")?.as_str()?;
+    let content = val.get("content")?;
+    let prev = val.get("unsigned").and_then(|u| u.get("prev_content"));
+    let field = |c: Option<&serde_json::Value>, key: &str| {
+        c.and_then(|c| c.get(key))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    };
+    let membership = field(Some(content), "membership")?;
+    let prev_membership = field(prev, "membership");
+    let me_acting = my_user_id == Some(sender);
+    let target_name = if my_user_id == Some(target) {
+        "you".to_string()
+    } else {
+        field(Some(content), "displayname")
+            .or_else(|| field(prev, "displayname"))
+            .unwrap_or_else(|| localpart(target).to_string())
+    };
+    let own = sender == target;
+    let their = if me_acting { "your" } else { "their" };
+    let body = match (membership.as_str(), prev_membership.as_deref()) {
+        ("join", Some("join")) => {
+            let name = field(Some(content), "displayname");
+            let avatar = field(Some(content), "avatar_url");
+            if name != field(prev, "displayname") {
+                match name {
+                    Some(name) => format!("changed {their} name to {name}"),
+                    None => format!("removed {their} display name"),
+                }
+            } else if avatar != field(prev, "avatar_url") {
+                format!("changed {their} profile picture")
+            } else {
+                format!("updated {their} profile")
+            }
+        }
+        ("join", _) => "joined".to_string(),
+        ("invite", _) => format!("invited {target_name}"),
+        ("knock", _) => "asked to join".to_string(),
+        ("ban", _) => format!("banned {target_name}"),
+        ("leave", Some("ban")) => format!("unbanned {target_name}"),
+        ("leave", Some("invite")) if own => "declined the invitation".to_string(),
+        ("leave", Some("invite")) => format!("withdrew {target_name}'s invitation"),
+        ("leave", Some("knock")) if !own => format!("declined {target_name}'s request"),
+        ("leave", _) if own => "left".to_string(),
+        ("leave", _) => format!("removed {target_name}"),
+        _ => return None,
+    };
+    let prefix = if me_acting {
+        SenderPrefix::You
+    } else {
+        SenderPrefix::Actor(sender.to_string())
+    };
+    Some((body, prefix))
 }
 
 /// The newest verification request seen in each room: `(ts ms, sender)`.
@@ -166,7 +235,7 @@ pub fn last_message(room: &Room, my_user_id: Option<&str>) -> Option<(String, Se
             return Some(match inviter {
                 Some(id) => (
                     "invited you".to_string(),
-                    SenderPrefix::Inviter(id.to_string()),
+                    SenderPrefix::Actor(id.to_string()),
                 ),
                 None => ("You were invited".to_string(), SenderPrefix::None),
             });
@@ -174,6 +243,9 @@ pub fn last_message(room: &Room, my_user_id: Option<&str>) -> Option<(String, Se
         LatestEventValue::Remote(latest) => latest,
         _ => return None,
     };
+    if let Some(preview) = membership_preview(latest.raw(), my_user_id) {
+        return Some(preview);
+    }
     let (body, sender) = event_preview(latest.raw())?;
     Some((body, sender_prefix(room, my_user_id, sender)))
 }
@@ -196,7 +268,8 @@ pub fn preview_text(body: &str, prefix: &SenderPrefix, sender_name: Option<&str>
         SenderPrefix::Other(uid) => {
             format!("{}: {body}", sender_name.unwrap_or_else(|| localpart(uid)))
         }
-        SenderPrefix::Inviter(uid) => {
+        SenderPrefix::You => format!("You {body}"),
+        SenderPrefix::Actor(uid) => {
             format!("{} {body}", sender_name.unwrap_or_else(|| localpart(uid)))
         }
     }
@@ -321,7 +394,7 @@ mod tests {
         let other = SenderPrefix::Other("@bob:example.org".into());
         assert_eq!(preview_text("hi", &other, None), "bob: hi");
         assert_eq!(preview_text("hi", &other, Some("Bob")), "Bob: hi");
-        let inviter = SenderPrefix::Inviter("@bob:example.org".into());
+        let inviter = SenderPrefix::Actor("@bob:example.org".into());
         assert_eq!(
             preview_text("invited you", &inviter, None),
             "bob invited you"

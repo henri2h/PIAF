@@ -78,6 +78,7 @@ class MainActivity : NativeActivity() {
         }
 
         dismissNotificationForIntent(intent)
+        ShareReceiver.handle(this, intent)
 
         window.decorView.post {
             findNativeSurfaceView(window.decorView)?.apply {
@@ -91,6 +92,7 @@ class MainActivity : NativeActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         dismissNotificationForIntent(intent)
+        ShareReceiver.handle(this, intent)
     }
 
     @Deprecated("Deprecated in Java")

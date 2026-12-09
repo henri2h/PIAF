@@ -90,6 +90,8 @@ impl Component for Layout {
                     | Route::NewChat
                     | Route::NewGroup
                     | Route::NewGroupConfig
+                    | Route::JoinRoomPage
+                    | Route::CreateSpacePage
                     | Route::ReactionsPage
                     | Route::BookmarksPage
                     | Route::RoomMediaPage { .. }
@@ -102,6 +104,7 @@ impl Component for Layout {
                         | Route::RoomPage { .. }
                         | Route::ThreadPage { .. }
                         | Route::RoomSettings { .. }
+                        | Route::RoomEditPage { .. }
                         | Route::RoomSearch { .. }
                         | Route::RoomMembers { .. }
                         | Route::RoomInvite { .. }

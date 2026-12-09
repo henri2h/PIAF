@@ -295,18 +295,25 @@ pub fn search_snippet(text: &str, query: &str) -> Option<String> {
 /// as plain text.
 pub fn title_and_preview(text: &str) -> (String, String) {
     // Without the markdown syntax: "Groceries", not "# **Groceries**".
-    let mut lines = text
-        .lines()
-        .map(|l| crate::utils::markdown_edit::plain(l).trim().to_string())
-        .filter(|l| !l.is_empty());
-    let title = lines.next().unwrap_or_default();
+    use crate::utils::markdown_edit::{Block, plain, style_line};
+    let mut lines = text.lines().filter_map(|l| {
+        let line = plain(l).trim().to_string();
+        (!line.is_empty()).then_some((l, line))
+    });
+    let title = lines.next().map(|(_, line)| line).unwrap_or_default();
+    // One line on the list: lines apart with " · ", tasks with their box.
     let mut preview = String::new();
-    for line in lines {
+    for (raw, line) in lines {
         if preview.len() > 160 {
             break;
         }
         if !preview.is_empty() {
-            preview.push(' ');
+            preview.push_str(" · ");
+        }
+        match style_line(raw).block {
+            Block::Task(true) => preview.push_str("☑ "),
+            Block::Task(false) => preview.push_str("☐ "),
+            _ => {}
         }
         preview.push_str(&line);
     }

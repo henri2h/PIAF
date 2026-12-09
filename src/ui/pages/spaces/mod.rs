@@ -30,7 +30,7 @@ impl Component for SpacesPage {
             empty_state(
                 freya_icons::lucide::layers(),
                 "No spaces yet",
-                Some("Spaces you join appear here"),
+                Some("Join one with the compass above, or create one with +"),
                 c,
             )
             .into_element()
@@ -85,11 +85,15 @@ impl Component for SpacesPage {
             .expanded()
             .content(Content::Flex)
             .background(c.surface)
-            .child(TopAppBar {
-                title: TopAppBarTitle::Text("Spaces".to_string()),
-                on_back: None,
-                actions: vec![],
-            })
+            .child(
+                TopAppBar {
+                    title: TopAppBarTitle::Text("Spaces".to_string()),
+                    on_back: None,
+                    actions: vec![],
+                }
+                .action(freya_icons::lucide::compass(), || push(Route::JoinRoomPage))
+                .action(freya_icons::lucide::plus(), || push(Route::CreateSpacePage)),
+            )
             .child(content)
     }
 }

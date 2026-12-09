@@ -57,6 +57,8 @@ impl Component for AttachmentPreview {
         let mut pending = self.pending;
         let caption = use_state(String::new);
         let dismiss = use_state(|| false);
+        // Photos go shrunk unless asked otherwise.
+        let original = use_state(|| false);
         use_back_handler(move |back| {
             if back == crate::app::navigation::Back::Handle {
                 let mut pending = pending;
@@ -83,15 +85,23 @@ impl Component for AttachmentPreview {
             timeline_scroll.scroll_to(ScrollPosition::End, Direction::Vertical);
             let (room_id, thread_root) = (room_id.clone(), thread_root.clone());
             let caption = Some(caption.peek().clone());
+            let original = *original.peek();
             let done = on_tokio(async move {
+                let (name, mime, bytes, info) = media::prepare_image(
+                    file.name.clone(),
+                    file.mime.clone(),
+                    file.bytes.to_vec(),
+                    original,
+                )
+                .await;
                 media::send_attachment(
                     &room_id,
                     thread_root.as_deref(),
-                    &file.name,
-                    &file.mime,
-                    file.bytes.to_vec(),
+                    &name,
+                    &mime,
+                    bytes,
                     caption,
-                    None,
+                    info,
                 )
                 .await;
             });
@@ -167,6 +177,47 @@ impl Component for AttachmentPreview {
                 .into_element()
         };
 
+        // Photos only (GIFs go as they are).
+        let quality = (file.is_image() && file.mime.subtype() != mime::GIF).then(|| {
+            let color = |rgb: (u8, u8, u8)| Some(Preference::Specific(Color::from(rgb)));
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::Flex)
+                .cross_align(Alignment::Center)
+                .child(
+                    rect()
+                        .vertical()
+                        .width(Size::flex(1.))
+                        .child(
+                            label()
+                                .text("Original quality")
+                                .font_size(15.)
+                                .color(c.on_surface),
+                        )
+                        .child(
+                            label()
+                                .width(Size::fill())
+                                .text(if *original.read() {
+                                    "Sent at full size"
+                                } else {
+                                    "Resized to send faster"
+                                })
+                                .font_size(13.)
+                                .color(c.on_surface_variant),
+                        ),
+                )
+                .child(
+                    Switch::new(original).theme_colors(SwitchColorsThemePartial {
+                        background: color(c.surface_container_high),
+                        thumb_background: color(c.outline),
+                        toggled_background: color(c.primary),
+                        toggled_thumb_background: color(c.on_primary),
+                        ..Default::default()
+                    }),
+                )
+        });
+
         let mut send_button = send;
         let buttons = rect()
             .horizontal()
@@ -193,6 +244,7 @@ impl Component for AttachmentPreview {
             .spacing(12.)
             .child(preview)
             .child(field)
+            .maybe_child(quality)
             .child(buttons)
             .into_element();
 

@@ -24,6 +24,11 @@ const LONG_PRESS_HIGHLIGHT: Duration = Duration::from_millis(500);
 const ROW_LAYER: i16 = 8;
 /// From the row's edge to a panel's icon, so it shows as soon as the row slides.
 const PANEL_PADDING: f32 = 24.;
+/// The swipe icon's box (its name below may be wider).
+const ICON_BOX: f32 = 26.;
+/// The action's name under the icon: its box, centred on the icon.
+const NAME_W: f32 = 80.;
+const NAME_H: f32 = 16.;
 /// Fade of the colour flash confirming a committed swipe.
 const COMMIT_FLASH_MS: u64 = 450;
 
@@ -178,12 +183,15 @@ impl RowInteraction {
         let past_commit = offset.abs() > SWIPE.commit;
         // The action grows in with the swipe; its name shows once releasing commits it.
         let progress = (offset.abs() / SWIPE.commit).min(1.);
+        // The icon is centred in the gap the row leaves until it has its
+        // padding: never cut by the row's edge.
+        let inset = ((offset.abs() - ICON_BOX) / 2.).clamp(0., PANEL_PADDING);
 
         let (panel_bg, align, padding, action) = if reveal_recontact {
             (
                 c.primary,
                 Alignment::Start,
-                Gaps::new(0., 0., 0., PANEL_PADDING),
+                Gaps::new(0., 0., 0., inset),
                 swipe_action(
                     freya_icons::lucide::user_check(),
                     "Recontact",
@@ -196,7 +204,7 @@ impl RowInteraction {
             (
                 c.surface_container_high,
                 Alignment::End,
-                Gaps::new(0., PANEL_PADDING, 0., 0.),
+                Gaps::new(0., inset, 0., 0.),
                 swipe_action(
                     freya_icons::lucide::archive(),
                     "Archive",
@@ -234,12 +242,21 @@ impl RowInteraction {
                     .child(action),
             );
 
+        // What slides: a flat strip as wide as the row, in the list's colour,
+        // carrying the card. Its straight edges meet the panel (the card's
+        // rounded corners and inset would show the page through).
         let shifted = rect()
             .width(Size::fill())
             .height(Size::fill())
             .layer(ROW_LAYER)
             .offset_x(offset)
-            .child(highlighted);
+            .child(
+                rect()
+                    .expanded()
+                    .background(c.surface)
+                    .padding(super::card_inset())
+                    .child(highlighted),
+            );
 
         let commit_flash = self.commit_flash;
         let commit = move |released: f32| {
@@ -366,14 +383,16 @@ fn swipe_action(
     color: (u8, u8, u8),
 ) -> Element {
     let icon_size = if committed { 26. } else { 16. + 6. * progress };
+    // As wide as the icon: the name hangs centred under it without widening
+    // the column (the icon would sit off-centre in a narrow gap).
     rect()
-        .cross_align(Alignment::Center)
-        .spacing(4.)
+        .width(Size::px(ICON_BOX))
+        .height(Size::px(ICON_BOX + 4. + NAME_H))
         .child(
             rect()
                 .center()
-                .width(Size::px(26.))
-                .height(Size::px(26.))
+                .width(Size::px(ICON_BOX))
+                .height(Size::px(ICON_BOX))
                 .opacity(if committed { 1. } else { 0.3 + 0.7 * progress })
                 .child(
                     SvgViewer::new(icon)
@@ -383,12 +402,23 @@ fn swipe_action(
                 ),
         )
         .child(
-            label()
-                .text(name)
-                .font_size(12.)
-                .font_weight(FontWeight::MEDIUM)
-                .color(color)
-                .opacity(if committed { 1. } else { 0. }),
+            rect()
+                .position(
+                    Position::new_absolute()
+                        .top(ICON_BOX + 4.)
+                        .left(-(NAME_W - ICON_BOX) / 2.),
+                )
+                .width(Size::px(NAME_W))
+                .child(
+                    label()
+                        .width(Size::fill())
+                        .text_align(TextAlign::Center)
+                        .text(name)
+                        .font_size(12.)
+                        .font_weight(FontWeight::MEDIUM)
+                        .color(color)
+                        .opacity(if committed { 1. } else { 0. }),
+                ),
         )
         .into_element()
 }

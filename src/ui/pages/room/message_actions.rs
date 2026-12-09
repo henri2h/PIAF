@@ -19,8 +19,9 @@ use super::ui_ctx::{Editing, RoomUiCtx};
 use super::{MsgAction, reactions};
 
 const QUICK_REACTIONS: &[&str] = &["👍", "❤️", "😂", "😮", "😢", "🎉"];
-/// At most this many emojis in the row (the message's own reactions first).
-const MAX_REACTIONS: usize = 7;
+/// At most this many emojis in the row (the message's own reactions first),
+/// then the button opening every emoji.
+const MAX_REACTIONS: usize = 6;
 const EMOJI_BUTTON: f32 = 46.;
 
 struct Action {
@@ -75,6 +76,33 @@ pub(super) fn message_actions(
         }
     }
     emojis.truncate(MAX_REACTIONS);
+    let more_emojis = {
+        let event_id = event_id.clone();
+        let mut picker = ui.react_picker;
+        rect().width(Size::flex(1.)).center().child(
+            rect()
+                .center()
+                .width(Size::px(EMOJI_BUTTON))
+                .height(Size::px(EMOJI_BUTTON))
+                .corner_radius(EMOJI_BUTTON / 2.)
+                .background(c.surface_container)
+                .on_press(move |_| {
+                    open.set(None);
+                    picker.set(event_id.clone());
+                })
+                .child(
+                    SvgViewer::new(freya_icons::lucide::smile_plus())
+                        .color(c.on_surface_variant)
+                        .width(Size::px(22.))
+                        .height(Size::px(22.)),
+                )
+                .hoverable(
+                    Size::px(EMOJI_BUTTON),
+                    Size::px(EMOJI_BUTTON),
+                    EMOJI_BUTTON / 2.,
+                ),
+        )
+    };
     let emoji_row = {
         let event_id = event_id.clone();
         let tx = action_tx.clone();
@@ -119,6 +147,7 @@ pub(super) fn message_actions(
                     )
                     .into_element()
             }))
+            .child(more_emojis)
     };
 
     // ── Actions ─────────────────────────────────────────────────────────────

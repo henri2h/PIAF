@@ -234,6 +234,7 @@ impl Component for RoomView {
                 c,
             )))
             .child(slot(delete_confirm(ui, timeline.handle.actions())))
+            .child(slot(react_picker(ui, timeline.handle.actions())))
             .child(BookmarkPickerOverlay {
                 pending: ui.bookmark_picker,
             })
@@ -321,6 +322,30 @@ fn delete_confirm(
                 });
             },
         )
+        .into_element(),
+    )
+}
+
+/// Every emoji, reacting to the message picked in its menu.
+fn react_picker(
+    ui: RoomUiCtx,
+    action_tx: std::sync::Arc<tokio::sync::mpsc::UnboundedSender<MsgAction>>,
+) -> Option<Element> {
+    let event_id = ui.react_picker.read().clone()?;
+    let mut open = ui.react_picker;
+    Some(
+        crate::ui::components::EmojiPicker {
+            title: "React",
+            on_pick: EventHandler::new(move |key: String| {
+                crate::utils::haptics::play(crate::utils::haptics::Haptic::Click);
+                let _ = action_tx.send(MsgAction::React {
+                    event_id: event_id.clone(),
+                    key,
+                });
+                open.set(None);
+            }),
+            on_close: EventHandler::new(move |_| open.set(None)),
+        }
         .into_element(),
     )
 }

@@ -133,7 +133,13 @@ fn stop(target: Option<Target>) {
             );
             return;
         }
-        let waveform = crate::utils::media::downsample_waveform(&recording.amplitudes);
+        let mut waveform = crate::utils::media::downsample_waveform(&recording.amplitudes);
+        // Some recorders report no levels (all zeros): read them from the clip.
+        if waveform.iter().all(|&v| v == 0)
+            && let Some(decoded) = crate::android::audio::waveform(recording.bytes.clone()).await
+        {
+            waveform = decoded;
+        }
         crate::utils::media::send_voice(
             &room_id,
             thread_root.as_deref(),

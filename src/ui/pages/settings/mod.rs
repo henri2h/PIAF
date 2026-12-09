@@ -17,6 +17,7 @@ mod privacy;
 mod profile;
 mod security;
 mod switch_row;
+pub(crate) use switch_row::SwitchRow;
 
 pub use about::SettingsAbout;
 pub use account::SettingsAccount;

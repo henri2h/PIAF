@@ -136,7 +136,17 @@ impl TopAppBar {
 
 impl PartialEq for TopAppBar {
     fn eq(&self, other: &Self) -> bool {
-        self.title == other.title && self.on_back.is_some() == other.on_back.is_some()
+        // Actions by icon (their handlers can't be compared): one added
+        // once the page has loaded must show.
+        let icons = |bar: &Self| -> Vec<Bytes> {
+            bar.actions
+                .iter()
+                .map(|TopAppBarAction::IconButton { icon, .. }| icon.clone())
+                .collect()
+        };
+        self.title == other.title
+            && self.on_back.is_some() == other.on_back.is_some()
+            && icons(self) == icons(other)
     }
 }
 

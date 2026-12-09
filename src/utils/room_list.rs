@@ -47,6 +47,8 @@ pub struct RoomSummary {
     /// Latest message text and sender; only built for tracked rooms.
     pub preview: Option<(String, SenderPrefix)>,
     sort_key: SortKey,
+    /// The server's recency stamp: a change means new activity.
+    recency_stamp: Option<u64>,
 }
 
 /// What a room's avatar is drawn from (see `components::room_avatar`).
@@ -198,6 +200,7 @@ impl RoomSummary {
             heroes,
             preview,
             sort_key: sort_key(latest_ts, room.recency_stamp().map(u64::from)),
+            recency_stamp: room.recency_stamp().map(u64::from),
             room,
         }
     }
@@ -218,16 +221,18 @@ impl RoomSummary {
     }
 }
 
-/// Sorts descending. The server's recency stamp is primary: it's current for
-/// every room, while latest-event timestamps are only kept fresh for rooms
-/// shown on screen (see `sync::track_latest_event`). The two are different
-/// scales, so rooms without a stamp sort after, by timestamp.
+/// Sorts descending, by the latest event's time: the time the row shows.
+/// The server's recency stamp also moves for events no row shows (profile
+/// changes, reactions, undecryptable events), which put rooms showing a years
+/// old date at the top. Latest events are only computed for tracked rooms, so
+/// `build` tracks every room whose stamp changes. Rooms without a latest event
+/// yet sort after, by stamp (a different scale, never mixed with times).
 type SortKey = (bool, u64);
 
 fn sort_key(latest_ts: Option<u64>, recency_stamp: Option<u64>) -> SortKey {
-    match recency_stamp {
-        Some(stamp) => (true, stamp),
-        None => (false, latest_ts.unwrap_or(0)),
+    match latest_ts {
+        Some(ts) => (true, ts),
+        None => (false, recency_stamp.unwrap_or(0)),
     }
 }
 
@@ -275,10 +280,20 @@ fn build(
     let mut fresh = HashMap::with_capacity(cache.len());
     let mut rooms: Vec<RoomSummary> = Vec::with_capacity(cache.len());
     for room in listed_rooms(client) {
-        let id = room.room_id().as_str();
-        let base = match (dirty, cache.remove(id)) {
-            (Some(dirty), Some(cached)) if !dirty.contains(id) => cached,
-            _ => RoomSummary::new(room),
+        let id = room.room_id().to_string();
+        let base = match (dirty, cache.remove(&id)) {
+            (Some(dirty), Some(cached)) if !dirty.contains(&id) => cached,
+            (_, cached) => {
+                let fresh = RoomSummary::new(room);
+                // The server saw something new: compute its latest event, or
+                // the room keeps its old time (only shown rooms are tracked).
+                if cached.is_some_and(|c| c.recency_stamp != fresh.recency_stamp)
+                    && !crate::utils::sync::is_tracked(&fresh.room_id)
+                {
+                    crate::utils::sync::track_latest_event(&fresh.room_id);
+                }
+                fresh
+            }
         };
         let mut s = base.clone();
         fresh.insert(base.room_id.clone(), base);
@@ -744,14 +759,14 @@ mod tests {
     }
 
     #[test]
-    fn sort_key_prefers_recency_stamp() {
-        assert_eq!(sort_key(Some(10), Some(99)), (true, 99));
+    fn sort_key_prefers_latest_event_time() {
+        assert_eq!(sort_key(Some(10), Some(99)), (true, 10));
     }
 
     #[test]
-    fn sort_key_falls_back_to_timestamp_after_stamped_rooms() {
-        assert_eq!(sort_key(Some(10), None), (false, 10));
+    fn sort_key_falls_back_to_stamp_after_timed_rooms() {
+        assert_eq!(sort_key(None, Some(10)), (false, 10));
         assert_eq!(sort_key(None, None), (false, 0));
-        assert!(sort_key(None, Some(1)) > sort_key(Some(u64::MAX), None));
+        assert!(sort_key(Some(1), None) > sort_key(None, Some(u64::MAX)));
     }
 }

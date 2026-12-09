@@ -1,6 +1,7 @@
 pub mod bookmarks;
 pub mod feed;
 pub mod home;
+pub mod join_room;
 pub mod login;
 pub mod mailbox;
 pub mod more;
