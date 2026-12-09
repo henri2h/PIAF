@@ -152,6 +152,12 @@ fn apply_subscriptions() {
 
 /// Starts syncing and the watchers that feed the UI. Call once.
 pub fn start(client: Client) {
+    // The background connection and the activity can both get here in one
+    // process: the first one starts it.
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
     let Some(service) = SYNC_SERVICE.get().cloned() else {
         tracing::error!("sync: start called before init");
         return;

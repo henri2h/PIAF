@@ -3,6 +3,8 @@ use std::path::Path;
 #[cfg(target_os = "android")]
 mod android;
 mod payload;
+#[cfg(target_os = "android")]
+pub mod sync_notify;
 
 #[cfg(target_os = "android")]
 pub(crate) use android::find_app_class;

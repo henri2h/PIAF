@@ -168,6 +168,26 @@ pub unsafe extern "C" fn Java_dev_piaf_app_PushReceiver_00024NativeBridge_native
     to_jstring(&mut env, json.map(|json| json.to_string()))
 }
 
+/// After a push's notification: stores the room's newest events, so opening
+/// it shows them at once (`history_prefetch::catch_up`). Blocks the push
+/// thread up to ~10 s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_piaf_app_PushReceiver_00024NativeBridge_nativeCatchUpRoom(
+    mut env: JNIEnv,
+    _class: JClass,
+    account: JString,
+    room_id: JString,
+) {
+    let (Some(account), Some(room_id)) =
+        (read_string(&mut env, &account), read_string(&mut env, &room_id))
+    else {
+        return;
+    };
+    with_client(&account, |client| async move {
+        crate::utils::history_prefetch::catch_up(&client, &room_id).await
+    });
+}
+
 /// A group's own avatar (the notification's picture, else a letter avatar):
 /// not `AvatarSource::Room`, whose fallback to a member's picture would show
 /// a random person as the conversation.

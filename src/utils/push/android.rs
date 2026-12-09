@@ -137,6 +137,25 @@ pub fn register_accounts_push() {
     });
 }
 
+/// An event of the background sync (no push distributor) to show as a pushed
+/// one: Kotlin `PushReceiver.notifyFromSync` queues it on the push thread.
+/// Blocks: call from a blocking thread.
+pub fn notify_from_sync(account: &str, room_id: &str, event_id: &str) {
+    with_push_receiver(|env, cls, ctx| {
+        let account = env.new_string(account).ok()?;
+        let room_id = env.new_string(room_id).ok()?;
+        let event_id = env.new_string(event_id).ok()?;
+        env.call_static_method(
+            cls,
+            "notifyFromSync",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[ctx.into(), (&account).into(), (&room_id).into(), (&event_id).into()],
+        )
+        .ok()
+        .map(|_| ())
+    });
+}
+
 /// Runs `f` on this thread attached to the JVM, with Kotlin's `PushReceiver`
 /// class and the app context.
 fn with_push_receiver<T>(

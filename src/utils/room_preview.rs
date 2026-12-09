@@ -94,7 +94,7 @@ fn fallback_preview(raw: &Raw<AnySyncTimelineEvent>) -> Option<(String, String)>
 }
 
 /// A poll start's question (stable or MSC3381), from raw JSON.
-fn poll_question(val: &serde_json::Value, kind: &str) -> Option<String> {
+pub(crate) fn poll_question(val: &serde_json::Value, kind: &str) -> Option<String> {
     let (block, text) = match kind {
         "org.matrix.msc3381.poll.start" => {
             ("org.matrix.msc3381.poll.start", "org.matrix.msc1767.text")

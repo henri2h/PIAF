@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod audio;
+mod background_sync;
 pub mod ime;
 mod jni_push;
 pub mod share;
@@ -108,14 +109,22 @@ pub(crate) fn init_tls_verifier_raw(vm: *mut std::ffi::c_void, context: *mut std
 /// Caches JavaVM, app context and class loader so background threads can call
 /// into Java (e.g. dismiss notifications) without a Kotlin callback.
 fn cache_jni_globals(droid_app: &AndroidApp) {
-    let vm_ptr = droid_app.vm_as_ptr() as *mut jni::sys::JavaVM;
+    cache_jni_globals_raw(droid_app.vm_as_ptr(), droid_app.activity_as_ptr());
+}
+
+/// `cache_jni_globals` from raw JNI pointers: `context` is any context (the
+/// activity, or the background sync service where no activity exists). A
+/// no-op once cached.
+pub(crate) fn cache_jni_globals_raw(vm: *mut std::ffi::c_void, context: *mut std::ffi::c_void) {
+    if JAVA_VM.get().is_some() {
+        return;
+    }
+    let vm_ptr = vm as *mut jni::sys::JavaVM;
     let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm_ptr) }) else {
         return;
     };
     if let Ok(mut env) = vm.attach_current_thread() {
-        let activity = unsafe {
-            jni::objects::JObject::from_raw(droid_app.activity_as_ptr() as jni::sys::jobject)
-        };
+        let activity = unsafe { jni::objects::JObject::from_raw(context as jni::sys::jobject) };
         let ctx_obj = env
             .call_method(
                 &activity,

@@ -61,12 +61,24 @@ pub async fn fetch_notification_payload(
 ) -> NotifOutcome {
     use matrix_sdk::ruma::events::room::message::Relation;
 
-    let (Ok(room_id), Ok(event_id)) = (RoomId::parse(room_id_str), EventId::parse(event_id_str))
-    else {
+    let Ok(room_id) = RoomId::parse(room_id_str) else {
         return NotifOutcome::Skip;
     };
+    // An invite reaches a process without sync before the room is known: a
+    // one-room sync brings its invite state.
+    if client.get_room(&room_id).is_none() {
+        crate::utils::history_prefetch::catch_up(client, room_id_str).await;
+    }
     let Some(room) = client.get_room(&room_id) else {
         return NotifOutcome::Unavailable;
+    };
+    // Its events can't be fetched before joining: the invite says enough.
+    if room.state() == matrix_sdk::RoomState::Invited {
+        return invite(&room).await;
+    }
+    // Not an event (the background sync's invite placeholder) once joined.
+    let Ok(event_id) = EventId::parse(event_id_str) else {
+        return NotifOutcome::Skip;
     };
     let Ok(timeline_event) = room.event(&event_id, None).await else {
         return NotifOutcome::Unavailable;
@@ -92,15 +104,27 @@ pub async fn fetch_notification_payload(
         SyncMessageLikeEvent::Original(msg),
     )) = event
     else {
-        return NotifOutcome::Skip;
+        // Polls, stickers, calls: labelled from their JSON.
+        let Some((body, sender)) = other_event_body(timeline_event.kind.raw()) else {
+            return NotifOutcome::Skip;
+        };
+        if already_read(client, &room, &event_id, event.origin_server_ts()).await {
+            return NotifOutcome::Skip;
+        }
+        return NotifOutcome::Show(payload(&room, &sender, body, false).await);
     };
     // An edit re-sends the whole message: the original was already notified.
     if matches!(msg.content.relates_to, Some(Relation::Replacement(_))) {
         return NotifOutcome::Skip;
     }
-    let Some(body) = crate::utils::room_preview::message_body(&msg.content.msgtype) else {
+    // Unknown msgtypes (server notices…) still have a body.
+    let body = crate::utils::room_preview::message_body(&msg.content.msgtype)
+        .unwrap_or_else(|| msg.content.msgtype.body().to_string());
+    // A reply's quoted fallback repeats the replied message.
+    let body = crate::utils::room_search::strip_reply_fallback(&body).to_string();
+    if body.trim().is_empty() {
         return NotifOutcome::Skip;
-    };
+    }
     // Pushes can arrive late: skip what was already read (on any device).
     if already_read(client, &room, &event_id, msg.origin_server_ts).await {
         return NotifOutcome::Skip;
@@ -111,6 +135,38 @@ pub async fn fetch_notification_payload(
 }
 
 const ENCRYPTED_BODY: &str = "🔒 Encrypted message";
+
+/// The line for a pushed event that isn't an `m.room.message`, and its
+/// sender: polls (their question), stickers, incoming calls. `None` for what
+/// shouldn't notify (call answers and hang-ups, reactions…).
+fn other_event_body(
+    raw: &matrix_sdk::ruma::serde::Raw<AnySyncTimelineEvent>,
+) -> Option<(String, matrix_sdk::ruma::OwnedUserId)> {
+    let val = raw.deserialize_as::<serde_json::Value>().ok()?;
+    let sender = val.get("sender")?.as_str()?.try_into().ok()?;
+    let kind = val.get("type")?.as_str()?;
+    let content = val.get("content");
+    let body = match kind {
+        "m.poll.start" | "org.matrix.msc3381.poll.start" => {
+            match crate::utils::room_preview::poll_question(&val, kind) {
+                Some(question) => format!("📊 {question}"),
+                None => "📊 Poll".to_string(),
+            }
+        }
+        "m.sticker" => match content.and_then(|c| c.get("body")).and_then(|b| b.as_str()) {
+            Some(body) if !body.trim().is_empty() => format!("🎉 Sticker: {}", body.trim()),
+            _ => "🎉 Sticker".to_string(),
+        },
+        "m.call.invite" => "📞 Incoming call".to_string(),
+        // MatrixRTC (Element Call) ringing / call started.
+        "m.rtc.notification"
+        | "org.matrix.msc4075.rtc.notification"
+        | "m.call.notify"
+        | "org.matrix.msc4075.call.notify" => "📞 Call started".to_string(),
+        _ => return None,
+    };
+    Some((body, sender))
+}
 
 async fn payload(
     room: &matrix_sdk::Room,
@@ -132,6 +188,37 @@ async fn payload(
         body,
         is_image,
     }
+}
+
+/// "X invited you to Y" (or, for a DM, "wants to chat"), from the invite's state.
+async fn invite(room: &matrix_sdk::Room) -> NotifOutcome {
+    let Ok(details) = room.invite_details().await else {
+        return NotifOutcome::Unavailable;
+    };
+    let inviter = details.inviter_id;
+    let inviter_name = details
+        .inviter
+        .and_then(|member| member.display_name().map(str::to_string))
+        .unwrap_or_else(|| inviter.localpart().to_string());
+    let is_dm = room.is_direct().await.unwrap_or(false);
+    let room_name = room
+        .display_name()
+        .await
+        .map(|n| n.to_string())
+        .unwrap_or_else(|_| inviter_name.clone());
+    let body = if is_dm {
+        "Wants to chat with you".to_string()
+    } else {
+        format!("Invited you to {room_name}")
+    };
+    NotifOutcome::Show(NotifPayload {
+        room_name,
+        is_dm,
+        sender_id: inviter.to_string(),
+        sender_display_name: inviter_name,
+        body,
+        is_image: false,
+    })
 }
 
 /// Whether the user's read receipt (public or private) covers `event_id`: on

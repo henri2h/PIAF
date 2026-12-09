@@ -61,7 +61,10 @@ class PushReceiver : PushService() {
         pushes.execute {
             when {
                 push.isClear -> RoomNotifications.cancel(this, account, push.roomId)
-                push.eventId != null -> RoomNotifications.show(this, account, push.roomId, push.eventId)
+                push.eventId != null -> {
+                    RoomNotifications.show(this, account, push.roomId, push.eventId)
+                    catchUp(this, account, push.roomId)
+                }
             }
         }
     }
@@ -138,6 +141,14 @@ class PushReceiver : PushService() {
         external fun nativeEndpointChanged(account: String, endpoint: String)
         external fun nativeEndpointCleared(account: String)
         external fun nativeFetchNotificationPayload(account: String, roomId: String, eventId: String): String?
+        /** No push distributor: starts the sync in this process if needed, and its notifications. */
+        external fun nativeStartBackgroundSync(context: Context, dataDir: String)
+        /** A distributor is back: the sync stops notifying. */
+        external fun nativeStopBackgroundSync()
+        /** The activity is on screen or not (no sync notifications while it is). */
+        external fun nativeSetAppVisible(visible: Boolean)
+        /** Stores the room's newest events (after its notification). Blocks up to ~10 s. */
+        external fun nativeCatchUpRoom(account: String, roomId: String)
         external fun nativeFetchRoomAvatarBytes(account: String, roomId: String): ByteArray?
         external fun nativeFetchSenderAvatarBytes(account: String, roomId: String, senderId: String): ByteArray?
         external fun nativeFetchEventImageBytes(account: String, roomId: String, eventId: String): ByteArray?
@@ -163,6 +174,32 @@ class PushReceiver : PushService() {
         private const val GATEWAY_FILE = "push_gateway"
         private const val DEFAULT_GATEWAY =
             "https://matrix.gateway.unifiedpush.org/_matrix/push/v1/notify"
+
+        private val catchUps = java.util.concurrent.Executors.newSingleThreadExecutor()
+        private val pendingCatchUps = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+        /**
+         * Stores the room's newest messages, so opening it (notification, app
+         * icon) shows them without waiting. Own thread: a burst of pushes
+         * doesn't wait on it; a room already queued isn't queued twice.
+         */
+        private fun catchUp(context: Context, account: String, roomId: String) {
+            val key = RoomNotifications.key(account, roomId)
+            if (!pendingCatchUps.add(key)) return
+            catchUps.execute {
+                pendingCatchUps.remove(key)
+                if (initNative(context)) NativeBridge.nativeCatchUpRoom(account, roomId)
+            }
+        }
+
+        /**
+         * A message or invite of the background connection (no distributor):
+         * shown like a pushed one, on the push thread. Called from Rust.
+         */
+        @JvmStatic
+        fun notifyFromSync(context: Context, account: String, roomId: String, eventId: String) {
+            pushes.execute { RoomNotifications.show(context, account, roomId, eventId) }
+        }
 
         /** Loads the library and the Rust SDK; false if there is no account to use. */
         fun initNative(context: Context): Boolean =

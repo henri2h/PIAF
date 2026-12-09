@@ -323,6 +323,11 @@ async fn activate_client(client: &Client) {
     if REQUESTER.get().is_some() {
         crate::utils::notifications::register(client);
     }
+    // Without a push distributor the sync notifies (it acts only then).
+    #[cfg(target_os = "android")]
+    if REQUESTER.get().is_some() {
+        crate::utils::push::sync_notify::register(client);
+    }
 
     // No REQUESTER means the Android push context: enrichment only, no sync.
     if REQUESTER.get().is_some() {

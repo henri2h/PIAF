@@ -23,6 +23,11 @@ class MainActivity : NativeActivity() {
         const val EXTRA_ROOM_ID = "room_id"
         const val EXTRA_ACCOUNT = "account"
 
+        /** The activity is on screen (between onStart and onStop). */
+        @Volatile
+        var visible = false
+            private set
+
         /** The account of a notification's intent; the active one for those posted before accounts. */
         fun accountOf(context: android.content.Context, intent: Intent): String? =
             intent.getStringExtra(EXTRA_ACCOUNT) ?: Accounts.active(context)
@@ -63,7 +68,13 @@ class MainActivity : NativeActivity() {
         RoomNotifications.ensureChannel(this)
         requestNotificationPermission()
         UnifiedPush.tryUseCurrentOrDefaultDistributor(this) { success ->
-            if (success) Accounts.registerPush(this)
+            if (success) {
+                Accounts.registerPush(this)
+                BackgroundSyncService.disable(this)
+            } else {
+                // No distributor: stay connected instead (permanent notification).
+                BackgroundSyncService.enable(this)
+            }
         }
 
         dismissNotificationForIntent(intent)
@@ -88,6 +99,18 @@ class MainActivity : NativeActivity() {
             @Suppress("DEPRECATION")
             super.onActivityResult(requestCode, resultCode, data)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        if (PushReceiver.NativeBridge.tryLoad()) PushReceiver.NativeBridge.nativeSetAppVisible(true)
+    }
+
+    override fun onStop() {
+        visible = false
+        if (PushReceiver.NativeBridge.tryLoad()) PushReceiver.NativeBridge.nativeSetAppVisible(false)
+        super.onStop()
     }
 
     override fun onResume() {
