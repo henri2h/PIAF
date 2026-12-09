@@ -11,6 +11,9 @@ pub enum ImeKind {
     Password,
     /// Single line, typed as shown (a recovery key): no suggestions or autocorrect.
     Code,
+    /// Single line of words, one of a form's fields: the action key goes on
+    /// to the next one.
+    Next,
 }
 
 /// What the keyboard did to the field's text.

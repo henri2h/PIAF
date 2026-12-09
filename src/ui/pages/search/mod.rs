@@ -68,6 +68,8 @@ impl Component for SearchPage {
                     dismiss,
                     auto_focus: true,
                     font_size: 18.,
+                    a11y_id: None,
+                    next: false,
                 },
                 c,
             ))

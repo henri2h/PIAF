@@ -82,6 +82,8 @@ impl Component for TextBox {
                 dismiss,
                 auto_focus: self.auto_focus,
                 font_size: 16.,
+                a11y_id: None,
+                next: false,
             })
             .into_element()
     }

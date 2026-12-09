@@ -153,6 +153,8 @@ impl Component for AttachmentPreview {
                     dismiss,
                     auto_focus: false,
                     font_size: 16.,
+                    a11y_id: None,
+                    next: false,
                 })
                 .into_element()
         } else {

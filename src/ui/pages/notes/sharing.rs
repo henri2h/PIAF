@@ -93,6 +93,8 @@ pub(super) struct SharingBar {
     /// `None` while the note isn't listed yet.
     pub note: Option<NoteSummary>,
     pub on_share: EventHandler<()>,
+    /// A tap on who it is shared with: the note's settings (its people).
+    pub on_open: EventHandler<()>,
 }
 
 impl Component for SharingBar {
@@ -119,6 +121,7 @@ impl Component for SharingBar {
             ),
         };
         let on_share = self.on_share.clone();
+        let on_open = self.on_open.clone();
 
         rect()
             .horizontal()
@@ -138,6 +141,7 @@ impl Component for SharingBar {
                     .vertical()
                     .width(Size::flex(1.))
                     .spacing(2.)
+                    .on_press(move |_| on_open.call(()))
                     .child(
                         label()
                             .width(Size::fill())

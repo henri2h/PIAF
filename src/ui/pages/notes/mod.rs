@@ -5,11 +5,14 @@
 mod editor;
 mod format_bar;
 mod here_now;
+mod history;
 mod invite_row;
 mod note_page;
 mod note_row;
 mod preview;
+mod settings;
 mod sharing;
+mod slash_menu;
 mod table_card;
 mod table_sheet;
 
@@ -79,22 +82,24 @@ impl Component for NotesPage {
 
         let list = snapshot.read().clone();
         let q = query.read().trim().to_lowercase();
+        // The whole text of each note; a match below the title shows where
+        // it is instead of the preview.
+        let found = engine::search(&q);
         let rows: Vec<Row> = list
             .invites
             .iter()
             .cloned()
             .map(Row::Invite)
-            .chain(
-                list.notes
-                    .iter()
-                    .filter(|n| {
-                        q.is_empty()
-                            || n.title.to_lowercase().contains(&q)
-                            || n.preview.to_lowercase().contains(&q)
-                    })
-                    .cloned()
-                    .map(Row::Note),
-            )
+            .chain(list.notes.iter().filter_map(|n| {
+                if q.is_empty() || n.title.to_lowercase().contains(&q) {
+                    return Some(Row::Note(n.clone()));
+                }
+                let snippet = found.get(&n.room_id)?;
+                Some(Row::Note(engine::NoteSummary {
+                    preview: snippet.clone(),
+                    ..n.clone()
+                }))
+            }))
             .collect();
 
         let body = if !list.ready {
@@ -175,13 +180,13 @@ impl Component for NotesPage {
         if cfg!(target_os = "android") {
             app_bar.on_back = None;
         }
-        let search = (list.notes.len() > 4).then(|| {
+        let search = (list.notes.len() > 1).then(|| {
             rect()
                 .width(Size::fill())
                 .padding(Gaps::new(0., 16., 8., 16.))
                 .child(SearchBox {
                     value: query,
-                    placeholder: "Search notes",
+                    placeholder: "Search in notes",
                     auto_focus: false,
                 })
                 .into_element()

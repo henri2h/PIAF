@@ -138,6 +138,9 @@ enum NoteMsg {
     Local(Vec<u8>),
     /// Send what is waiting now (the editor closes).
     Flush,
+    /// The document changed outside the editor (a version restored): the
+    /// editor takes it like a collaborator's change.
+    Refresh,
 }
 
 /// A note opened by its page (editor or preview).
@@ -167,6 +170,21 @@ impl OpenNote {
     pub fn flush(&self) {
         let _ = self.tx.send(NoteMsg::Flush);
     }
+
+    /// Makes the text `text` again (an earlier version), as one edit of
+    /// ours: synced like typing, and undoable.
+    pub fn restore(&self, text: &str) {
+        let update = {
+            let mut doc = self.doc.lock().unwrap();
+            let change = doc::diff(&doc.text(), text);
+            doc.end_undo_step();
+            doc.edit(&change)
+        };
+        if let Some(update) = update {
+            self.local(update);
+            let _ = self.tx.send(NoteMsg::Refresh);
+        }
+    }
 }
 
 /// The note in `room_id`, if it is a joined note.
@@ -184,6 +202,27 @@ pub fn open(room_id: &str) -> Option<OpenNote> {
         remote: entry.remote,
         tx: entry.tx,
     })
+}
+
+/// Searches the text of every note (case ignored): the notes holding
+/// `query`, by room id, with where (`doc::search_snippet`).
+pub fn search(query: &str) -> HashMap<String, String> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return HashMap::new();
+    }
+    let docs: Vec<(String, Arc<Mutex<NoteDoc>>)> = NOTES
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(room_id, entry)| (room_id.to_string(), entry.doc.clone()))
+        .collect();
+    docs.into_iter()
+        .filter_map(|(room_id, doc)| {
+            let text = doc.lock().unwrap().text();
+            Some((room_id, super::doc::search_snippet(&text, &query)?))
+        })
+        .collect()
 }
 
 /// The note's entry, its task started the first time.
@@ -534,6 +573,10 @@ fn raw_content(value: Value) -> Raw<AnyMessageLikeEventContent> {
 }
 
 async fn send(room: &Room, event_type: &str, content: Value) {
+    // A viewer's: the server would refuse it (and the queue stop).
+    if !super::settings::can_edit(room).await {
+        return;
+    }
     if let Err(e) = room
         .send_queue()
         .send_raw(raw_content(content), event_type.to_string())
@@ -681,6 +724,7 @@ async fn note_task(
                     publish_summary(&doc, &summary, Some(crate::utils::now_ms()));
                 }
                 Some(NoteMsg::Flush) => flush = !pending.is_empty(),
+                Some(NoteMsg::Refresh) => remote.send_modify(|v| *v += 1),
                 // The note was left or deleted.
                 None => break,
             },

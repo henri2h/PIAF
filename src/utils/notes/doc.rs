@@ -8,18 +8,26 @@ use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
+use yrs::undo::Options as UndoOptions;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{
     Assoc, Doc, GetString, IndexedSequence, OffsetKind, Options, ReadTxn, StateVector, StickyIndex,
-    Text, Transact, Update,
+    Text, Transact, UndoManager, Update,
 };
 
 /// The text inside the document.
 const BODY: &str = "body";
+/// The origin of this device's edits: the only ones undo takes back.
+const LOCAL: &str = "piaf.local";
+/// Edits closer together than this are undone together (a burst of typing).
+const UNDO_GROUP_MS: u64 = 600;
 
 pub struct NoteDoc {
     doc: Doc,
+    /// This device's edits ([`NoteDoc::edit`]); collaborators' and loaded
+    /// ones stay.
+    undo: UndoManager,
 }
 
 impl Default for NoteDoc {
@@ -34,7 +42,14 @@ impl NoteDoc {
             offset_kind: OffsetKind::Utf16,
             ..Options::default()
         });
-        Self { doc }
+        let body = doc.get_or_insert_text(BODY);
+        let mut undo = UndoManager::with_options(UndoOptions {
+            capture_timeout_millis: UNDO_GROUP_MS,
+            ..UndoOptions::default()
+        });
+        undo.expand_scope(&doc, &body);
+        undo.include_origin(LOCAL);
+        Self { doc, undo }
     }
 
     /// A document from a saved state (see [`NoteDoc::state`]).
@@ -71,7 +86,7 @@ impl NoteDoc {
             return None;
         }
         let body = self.doc.get_or_insert_text(BODY);
-        let mut txn = self.doc.transact_mut();
+        let mut txn = self.doc.transact_mut_with(LOCAL);
         let len = body.len(&txn);
         let start = (change.start as u32).min(len);
         let removed = (change.removed as u32).min(len - start);
@@ -84,6 +99,41 @@ impl NoteDoc {
         let update = txn.encode_update_v1();
         drop(txn);
         Some(update)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.undo.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.undo.can_redo()
+    }
+
+    /// Takes back this device's last edit (collaborators' stay); returns the
+    /// update to send, `None` if there was nothing to undo.
+    pub fn undo(&mut self) -> Option<Vec<u8>> {
+        self.undo_redo(true)
+    }
+
+    /// Puts back what [`NoteDoc::undo`] took back.
+    pub fn redo(&mut self) -> Option<Vec<u8>> {
+        self.undo_redo(false)
+    }
+
+    fn undo_redo(&mut self, undo: bool) -> Option<Vec<u8>> {
+        let before = self.doc.transact().state_vector();
+        let changed = if undo {
+            self.undo.undo_blocking()
+        } else {
+            self.undo.redo_blocking()
+        };
+        changed.then(|| self.doc.transact().encode_diff_v1(&before))
+    }
+
+    /// Ends the current undo step: the next edit is undone on its own (a
+    /// formatting button, a table).
+    pub fn end_undo_step(&mut self) {
+        self.undo.reset();
     }
 
     /// Everything, as one update: the snapshot and the local cache.
@@ -216,6 +266,29 @@ fn is_high_surrogate(unit: Option<u16>) -> bool {
 
 fn is_low_surrogate(unit: Option<u16>) -> bool {
     matches!(unit, Some(0xDC00..=0xDFFF))
+}
+
+/// Words shown before a search's match in its snippet.
+const SNIPPET_LEAD: usize = 24;
+
+/// Where `query` (lowercase) is in the text, case ignored: the line holding
+/// it as plain text, cut to start a little before the match. `None` if the
+/// text doesn't hold it.
+pub fn search_snippet(text: &str, query: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let line = crate::utils::markdown_edit::plain(line).trim().to_string();
+        let lower = line.to_lowercase();
+        // Lowercasing can change lengths: cut by characters, counted in the
+        // lowercase line.
+        let byte = lower.find(query)?;
+        let chars_before = lower[..byte].chars().count();
+        Some(if chars_before > SNIPPET_LEAD {
+            let skip = chars_before - SNIPPET_LEAD;
+            format!("…{}", line.chars().skip(skip).collect::<String>())
+        } else {
+            line
+        })
+    })
 }
 
 /// The title (first non-empty line) and a preview (the next lines, joined),

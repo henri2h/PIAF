@@ -1,5 +1,5 @@
 //! A note's formatting bar, under the text (above the keyboard on Android):
-//! headings, bold, italic, underline, strikethrough, lists, checklist, quote,
+//! undo / redo, headings, bold, italic, underline, strikethrough, lists, checklist, quote,
 //! code and tables. What applies at the cursor is highlighted, so it is clear
 //! what is being typed. Tables are edited in a sheet (`TableSheet`): the
 //! table button opens it, and so does "Edit table", first in a table.
@@ -18,6 +18,10 @@ pub(super) struct FormatBar {
     pub apply: EventHandler<Edit>,
     /// Opens the table sheet: the table at the cursor, else a new one.
     pub open_table: EventHandler<()>,
+    /// Undo (`true`) or redo this device's edits.
+    pub on_history: EventHandler<bool>,
+    pub can_undo: bool,
+    pub can_redo: bool,
 }
 
 /// What a button does to the editor's text and selection.
@@ -86,8 +90,40 @@ impl Component for FormatBar {
                 .background(c.outline_variant)
                 .into_element()
         };
+        let history = |icon: Bytes, tooltip: &'static str, enabled: bool, undo: bool| {
+            let on_history = self.on_history.clone();
+            IconButton::new(
+                icon,
+                if enabled {
+                    c.on_surface_variant
+                } else {
+                    c.on_surface_faint
+                },
+                move |_| {
+                    if enabled {
+                        on_history.call(undo)
+                    }
+                },
+            )
+            .tooltip(tooltip)
+            .size(38., 18.)
+            .into_element()
+        };
         let heading = matches!(active.block, Block::Heading(_));
         let mut items = vec![
+            history(
+                freya_icons::lucide::undo_2(),
+                "Undo (Ctrl+Z)",
+                self.can_undo,
+                true,
+            ),
+            history(
+                freya_icons::lucide::redo_2(),
+                "Redo (Ctrl+Shift+Z)",
+                self.can_redo,
+                false,
+            ),
+            divider(),
             button(
                 freya_icons::lucide::heading(),
                 "Heading (again: smaller, then none)",
@@ -190,7 +226,8 @@ impl Component for FormatBar {
                         .color(c.on_primary_container),
                 )
                 .into_element();
-            items.splice(0..0, [edit, divider()]);
+            // After undo / redo.
+            items.splice(3..3, [edit, divider()]);
         }
 
         rect()

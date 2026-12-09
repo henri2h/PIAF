@@ -55,7 +55,7 @@ rand = "0.10.1"
 rand_distr = "0.6.0"
 futures = "0.3"
 # Notes (`utils/notes`): Yjs-compatible CRDT, and base64 for its updates in events.
-yrs = "0.28"
+yrs = { version = "0.28", features = ["sync"] }
 base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["clock"] }

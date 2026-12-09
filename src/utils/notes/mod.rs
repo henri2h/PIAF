@@ -13,11 +13,15 @@
 //! - `presence`: the others' live cursors (encrypted to-device, never
 //!   room events).
 //! - `actions`: create, delete, share, pin.
+//! - `history`: earlier versions, rebuilt from the room's events.
+//! - `settings`: the people, their roles (power levels), the room's facts.
 
 pub mod actions;
 pub mod doc;
 pub mod engine;
+pub mod history;
 pub mod presence;
+pub mod settings;
 
 use matrix_sdk::Room;
 

@@ -21,6 +21,7 @@ use freya::prelude::*;
 use freya::text_edit::*;
 
 use super::format_bar::{FormatBar, selection_of};
+use super::slash_menu::{self, COMMANDS, SlashMenu};
 use super::table_card::TableCard;
 use super::table_sheet::TableSheet;
 use crate::ui::components::RemoteMark;
@@ -111,6 +112,41 @@ fn reconcile(
     *synced.borrow_mut() = merged;
 }
 
+/// Undo (or redo) of this device's edits, in the document: a collaborator's
+/// changes in between stay. The editor then takes the text like a remote
+/// change, the cursor at what changed.
+fn undo_redo(
+    editable: UseEditable,
+    synced: &RefCell<String>,
+    note: &OpenNote,
+    preedit: &Composing,
+    undo: bool,
+) {
+    finish_composition(preedit);
+    // What was just typed is in the document first (it is undone too).
+    reconcile(editable, synced, note, preedit);
+    let before = synced.borrow().clone();
+    let update = {
+        let mut doc = note.doc.lock().unwrap();
+        doc.end_undo_step();
+        if undo { doc.undo() } else { doc.redo() }
+    };
+    let Some(update) = update else {
+        return;
+    };
+    note.local(update);
+    reconcile(editable, synced, note, preedit);
+    let change = doc::diff(&before, &synced.borrow());
+    let at = change.start + change.inserted.encode_utf16().count();
+    let mut editable = editable;
+    *editable.editor_mut().write().selection_mut() = TextSelection::new_cursor(at);
+}
+
+/// Starts a new undo step: what a button or a tap does is undone on its own.
+fn end_undo_step(note: &OpenNote) {
+    note.doc.lock().unwrap().end_undo_step();
+}
+
 /// Tells the others where our cursor is. Called after [`reconcile`]: the
 /// editor's positions are then the document's.
 fn share_cursor(editable: UseEditable, note: &OpenNote) {
@@ -139,40 +175,78 @@ fn apply_edit(mut editable: UseEditable, edit: &Edit) {
     };
 }
 
+/// The table at the cursor, else a new one there.
+fn table_target_at(editable: UseEditable) -> TableTarget {
+    let editor = editable.editor().peek();
+    let text = editor.rope().to_string();
+    let at = selection_of(&editor).1;
+    match markdown_edit::table_at(&text, at) {
+        Some(table) => TableTarget {
+            at,
+            table,
+            existing: true,
+        },
+        None => TableTarget {
+            at,
+            table: Table::empty(NEW_TABLE.0, NEW_TABLE.1),
+            existing: false,
+        },
+    }
+}
+
 /// Right after Enter (from any source: keys, the soft keyboard): a list goes
-/// on, an empty item ends it, a table gets a row. A Tab typed in a table
-/// (the soft keyboard types it as text) goes to the next cell instead.
-fn continue_block(editable: UseEditable, synced: &RefCell<String>, preedit: &Composing) {
+/// on, an empty item ends it, a table gets a row, a "/" menu's first block
+/// starts. A Tab typed in a table (the soft keyboard types it as text) goes
+/// to the next cell instead. Returns whether the "/" menu asked for a table
+/// (the sheet opens).
+fn continue_block(editable: UseEditable, synced: &RefCell<String>, preedit: &Composing) -> bool {
+    let mut open_table = false;
     let edits = {
         let editor = editable.editor().peek();
         let (anchor, head) = selection_of(&editor);
         if anchor != head || head == 0 {
-            return;
+            return false;
         }
         let text = editor.rope().to_string();
         let base = synced.borrow();
         if text.len() != base.len() + 1 {
-            return;
+            return false;
         }
-        let typed = doc::diff(&base, &text);
-        if typed.removed != 0 || typed.start != head - 1 {
-            return;
+        // The character just before the cursor, the only change. Not by
+        // diffing: a newline typed before another one diffs as the later.
+        let typed = editor.utf16_cu_to_char(head - 1);
+        let (Some(typed_at), Some(typed)) = (
+            editor.rope().try_char_to_byte(typed).ok(),
+            editor.rope().get_char(typed).filter(char::is_ascii),
+        ) else {
+            return false;
+        };
+        if base[..typed_at] != text[..typed_at] || base[typed_at..] != text[typed_at + 1..] {
+            return false;
         }
-        match typed.inserted.as_str() {
+        let mut typed_text = [0u8; 4];
+        let typed = &*typed.encode_utf8(&mut typed_text);
+        let slash = markdown_edit::slash_query(&base, head - 1)
+            .and_then(|(slash, query)| Some((slash, *slash_menu::matches(&query).first()?)));
+        let unenter = Edit {
+            start: head - 1,
+            removed: 1,
+            inserted: String::new(),
+            selection: (head - 1, head - 1),
+        };
+        match typed {
+            // The newline goes, the block replaces "/word".
+            "\n" if let Some((slash, command)) = slash => {
+                let command = &COMMANDS[command];
+                open_table = command.is_table();
+                vec![unenter, command.edit(&base, slash, head - 1)]
+            }
             "\n" => markdown_edit::continue_block(&text, head - 1)
                 .into_iter()
                 .collect(),
             // The tab goes, then the step (made on the text without it).
             "\t" => match markdown_edit::table_step(&base, head - 1, false) {
-                Some(step) => vec![
-                    Edit {
-                        start: head - 1,
-                        removed: 1,
-                        inserted: String::new(),
-                        selection: (head - 1, head - 1),
-                    },
-                    step,
-                ],
+                Some(step) => vec![unenter, step],
                 None => Vec::new(),
             },
             _ => Vec::new(),
@@ -184,6 +258,7 @@ fn continue_block(editable: UseEditable, synced: &RefCell<String>, preedit: &Com
             apply_edit(editable, edit);
         }
     }
+    open_table
 }
 
 /// A line's font size and weight: the title (first line), then headings.
@@ -307,7 +382,9 @@ impl Component for NoteEditor {
             let (synced, note, preedit) = (synced.clone(), note.clone(), preedit.clone());
             use_side_effect(move || {
                 let _ = editable.editor().read();
-                continue_block(editable, &synced, &preedit);
+                if continue_block(editable, &synced, &preedit) {
+                    table_target.set(Some(table_target_at(editable)));
+                }
                 reconcile(editable, &synced, &note, &preedit);
                 share_cursor(editable, &note);
             });
@@ -335,6 +412,13 @@ impl Component for NoteEditor {
         });
 
         use_composer_ime(editable, focus, preedit.clone());
+        // Leaving for the preview or a sheet unmounts it focused: Freya only
+        // hides the keyboard once focus moves, so it goes here.
+        use_drop(move || {
+            if focus.peek().is_focused() {
+                crate::utils::ime::dismiss();
+            }
+        });
         let is_focused = focus().is_focused();
 
         // Keeps the cursor's row in view (typing at the end, the keyboard up).
@@ -371,7 +455,7 @@ impl Component for NoteEditor {
         });
 
         let on_key_down = {
-            let preedit = preedit.clone();
+            let (synced, note, preedit) = (synced.clone(), note.clone(), preedit.clone());
             move |e: Event<KeyboardEventData>| {
                 finish_composition(&preedit);
                 if e.key == Key::Named(NamedKey::Escape) {
@@ -379,6 +463,12 @@ impl Component for NoteEditor {
                     return;
                 }
                 touch.show_menu(false);
+                // The document's undo, not the editor's: it knows which
+                // edits are ours.
+                if let Some(undo) = history_shortcut(&e) {
+                    undo_redo(editable, &synced, &note, &preedit, undo);
+                    return;
+                }
                 if let Some(edit) = shortcut_edit(editable, &e) {
                     apply_edit(editable, &edit);
                     return;
@@ -424,7 +514,16 @@ impl Component for NoteEditor {
         let _ = (presence_tick.read(), remote_tick.read(), tag_tick.read());
         let people = presence::cursors(note.room.room_id());
         let now = now_ms();
-        let (line_count, is_empty, mut marks, mut styles, tables, table_texts, table_starts) = {
+        let (
+            line_count,
+            is_empty,
+            mut marks,
+            mut styles,
+            tables,
+            table_texts,
+            table_starts,
+            slash_matches,
+        ) = {
             let editor = editable.editor().read();
             let marks = remote_marks(&editor, &note.doc.lock().unwrap(), &people, now);
             let line_count = editor.len_lines().max(1);
@@ -437,6 +536,12 @@ impl Component for NoteEditor {
                 })
                 .collect();
             let styles = markdown_edit::style_lines(lines.iter().map(String::as_str));
+            let (anchor, head) = selection_of(&editor);
+            let slash_matches = (is_focused && anchor == head)
+                .then(|| markdown_edit::slash_query(&lines.concat(), head))
+                .flatten()
+                .map(|(_, query)| slash_menu::matches(&query))
+                .filter(|matches| !matches.is_empty());
             // Grids, but the one being typed in (its lines are the text).
             let cursor_row = editor.cursor_row();
             let tables: Vec<_> = markdown_edit::table_blocks(
@@ -466,6 +571,7 @@ impl Component for NoteEditor {
                 tables,
                 table_texts,
                 table_starts,
+                slash_matches,
             )
         };
         let next_tag_end = people
@@ -501,28 +607,37 @@ impl Component for NoteEditor {
                 )
         });
 
-        // The table at the cursor, else a new one there.
-        let open_table = move |_| {
-            let editor = editable.editor().peek();
-            let text = editor.rope().to_string();
-            let at = selection_of(&editor).1;
-            let target = match markdown_edit::table_at(&text, at) {
-                Some(table) => TableTarget {
-                    at,
-                    table,
-                    existing: true,
-                },
-                None => TableTarget {
-                    at,
-                    table: Table::empty(NEW_TABLE.0, NEW_TABLE.1),
-                    existing: false,
-                },
-            };
-            drop(editor);
-            table_target.set(Some(target));
-        };
+        let open_table = move |_| table_target.set(Some(table_target_at(editable)));
+
+        // "/" typed at a line's start: the blocks it can start.
+        let slash_menu = slash_matches.map(|matches| {
+            let (note, preedit) = (note.clone(), preedit.clone());
+            SlashMenu {
+                matches,
+                on_pick: EventHandler::new(move |i: usize| {
+                    let edit = {
+                        let editor = editable.editor().peek();
+                        let text = editor.rope().to_string();
+                        let cursor = selection_of(&editor).1;
+                        let Some((slash, _)) = markdown_edit::slash_query(&text, cursor) else {
+                            return;
+                        };
+                        COMMANDS[i].edit(&text, slash, cursor)
+                    };
+                    end_undo_step(&note);
+                    finish_composition(&preedit);
+                    apply_edit(editable, &edit);
+                    if COMMANDS[i].is_table() {
+                        table_target.set(Some(table_target_at(editable)));
+                    } else {
+                        a11y_id.request_focus();
+                    }
+                }),
+            }
+        });
         let table_sheet = table_target.read().clone().map(|target| {
             let preedit = preedit.clone();
+            let note = note.clone();
             TableSheet {
                 table: target.table,
                 existing: target.existing,
@@ -531,6 +646,7 @@ impl Component for NoteEditor {
                         let editor = editable.editor().peek();
                         markdown_edit::write_table(&editor.rope().to_string(), target.at, &table)
                     };
+                    end_undo_step(&note);
                     finish_composition(&preedit);
                     apply_edit(editable, &edit);
                     table_target.set(None);
@@ -539,12 +655,27 @@ impl Component for NoteEditor {
             }
         });
 
+        let (can_undo, can_redo) = {
+            let doc = note.doc.lock().unwrap();
+            (doc.can_undo(), doc.can_redo())
+        };
         let format_bar = FormatBar {
             open_table: EventHandler::new(open_table),
             editable,
+            can_undo,
+            can_redo,
+            on_history: EventHandler::new({
+                let (synced, note, preedit) = (synced.clone(), note.clone(), preedit.clone());
+                move |undo: bool| {
+                    undo_redo(editable, &synced, &note, &preedit, undo);
+                    a11y_id.request_focus();
+                }
+            }),
             apply: EventHandler::new({
                 let preedit = preedit.clone();
+                let note = note.clone();
                 move |edit: Edit| {
+                    end_undo_step(&note);
                     finish_composition(&preedit);
                     apply_edit(editable, &edit);
                     a11y_id.request_focus();
@@ -601,7 +732,9 @@ impl Component for NoteEditor {
             let on_check =
                 matches!(style.as_ref().map(|s| s.block), Some(Block::Task(_))).then(|| {
                     let preedit = preedit.clone();
+                    let note = note.clone();
                     EventHandler::new(move |_| {
+                        end_undo_step(&note);
                         let edit = {
                             let editor = editable.editor().peek();
                             let line_start = editor.char_to_utf16_cu(editor.line_to_char(i));
@@ -686,8 +819,24 @@ impl Component for NoteEditor {
             .expanded()
             .content(Content::Flex)
             .child(text_area)
+            .maybe_child(slash_menu)
             .child(format_bar)
             .maybe_child(table_sheet)
+    }
+}
+
+/// Ctrl (⌘) + Z: undo (`Some(true)`); with Shift, or Ctrl + Y: redo.
+fn history_shortcut(e: &KeyboardEventData) -> Option<bool> {
+    if !(e.modifiers.ctrl() || e.modifiers.meta()) {
+        return None;
+    }
+    match &e.key {
+        Key::Character(ch) => match ch.to_lowercase().as_str() {
+            "z" => Some(!e.modifiers.shift()),
+            "y" => Some(false),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

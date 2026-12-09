@@ -32,6 +32,8 @@ class ImeInputView(context: Context) : View(context) {
     var password = false
     /** A code typed as shown (recovery key): visible, no suggestions or autocorrect. */
     var code = false
+    /** One of a form's fields (one line): the action key goes to the next one. */
+    var next = false
 
     init {
         // Focusable only while shown (see ImeBridge.show / hide): otherwise
@@ -62,7 +64,8 @@ class ImeInputView(context: Context) : View(context) {
                 EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         } else if (search) {
             outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_SEARCH
+            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or
+                if (next) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_SEARCH
         } else {
             outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -222,7 +225,8 @@ object ImeBridge {
 
     /**
      * A field got focus: show the keyboard on its text. `kind`: 0 composer,
-     * 1 search, 2 password, 3 code (one line like search).
+     * 1 search, 2 password, 3 code (one line like search), 4 next (one line,
+     * the action key goes to the next field).
      */
     @JvmStatic
     fun show(text: String, cursor: Int, kind: Int) = post { v, imm ->
@@ -230,6 +234,7 @@ object ImeBridge {
         v.search = kind != 0
         v.password = kind == 2
         v.code = kind == 3
+        v.next = kind == 4
         v.setState(text, cursor)
         v.setEditable(true)
         v.requestFocus()

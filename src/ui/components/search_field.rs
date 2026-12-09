@@ -44,6 +44,12 @@ pub struct SearchField {
     /// Focused on mount (keyboard up).
     pub auto_focus: bool,
     pub font_size: f32,
+    /// Its focus, when the caller moves it (a form's fields); else its own.
+    pub a11y_id: Option<AccessibilityId>,
+    /// The keyboard's action key says "Next" and leaves the focus to
+    /// `on_submit` (a form going to its next field), instead of searching
+    /// and closing the keyboard.
+    pub next: bool,
 }
 
 impl Component for SearchField {
@@ -55,7 +61,9 @@ impl Component for SearchField {
         let text_kind = self.kind;
         let secret = text_kind == TextKind::Secret;
         let wrap = self.wrap;
-        let a11y_id = use_a11y();
+        let own_a11y_id = use_a11y();
+        let a11y_id = self.a11y_id.unwrap_or(own_a11y_id);
+        let next = self.next;
         let focus = use_focus(a11y_id);
         let holder = use_state(ParagraphHolder::default);
         let composing: Composing = use_hook(|| Rc::new(RefCell::new(None)));
@@ -106,6 +114,7 @@ impl Component for SearchField {
                 if focused {
                     finish_composition(&composing);
                     let kind = match text_kind {
+                        TextKind::Plain if next => ImeKind::Next,
                         TextKind::Plain => ImeKind::Search,
                         TextKind::Secret => ImeKind::Password,
                         TextKind::Code => ImeKind::Code,
@@ -140,7 +149,9 @@ impl Component for SearchField {
                         return;
                     }
                     for event in ime::drain() {
-                        if matches!(event, ImeEvent::Action) {
+                        if matches!(event, ImeEvent::Action) && next {
+                            on_submit.call(text_now());
+                        } else if matches!(event, ImeEvent::Action) {
                             a11y_id.request_unfocus();
                             ime::hide(ime_owner.get());
                             on_submit.call(text_now());
@@ -386,6 +397,8 @@ mod tests {
                 dismiss,
                 auto_focus: true,
                 font_size: 18.,
+                a11y_id: None,
+                next: false,
             })
     }
 

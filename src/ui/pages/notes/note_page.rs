@@ -1,17 +1,20 @@
-//! One note: its editor (or the rendered markdown), share, pin, delete.
+//! One note: its editor (or the rendered markdown), share, pin, settings,
+//! delete. A viewer (see `settings`) gets the rendered markdown only.
 
 use freya::prelude::*;
 
 use super::editor::NoteEditor;
 use super::here_now::HereNow;
+use super::history::VersionHistory;
 use super::preview::NotePreview;
+use super::settings::NoteSettings;
 use super::sharing::SharingBar;
 use crate::Route;
 use crate::app::navigation::{go_back_or_home, push};
 use crate::ui::components::{
     ListItem, TopAppBar, adaptive_sheet, confirm_dialog, loading_state, slot,
 };
-use crate::utils::notes::{actions, engine};
+use crate::utils::notes::{actions, engine, settings};
 use crate::utils::{on_tokio, use_app_colors, use_watch};
 
 #[derive(PartialEq)]
@@ -47,6 +50,28 @@ impl Component for NotePage {
         let mut menu_open = use_state(|| false);
         let mut confirm_delete = use_state(|| false);
         let mut deleting = use_state(|| false);
+        let mut history_open = use_state(|| false);
+        let mut settings_open = use_state(|| false);
+        // `None` until known: edits are offered meanwhile (most people can).
+        let mut can_edit: State<Option<bool>> = use_state(|| None);
+        // Again as the settings close: a role may have changed.
+        {
+            let room_id = room_id.clone();
+            use_side_effect(move || {
+                if settings_open() {
+                    return;
+                }
+                let room_id = room_id.clone();
+                spawn(async move {
+                    if let Some(allowed) =
+                        on_tokio(async move { settings::can_edit_note(&room_id).await }).await
+                    {
+                        can_edit.set(Some(allowed));
+                    }
+                });
+            });
+        }
+        let read_only = *can_edit.read() == Some(false);
 
         let summary = list
             .read()
@@ -66,8 +91,16 @@ impl Component for NotePage {
             }
         };
         // The title is the text's first line, shown large right below.
-        let app_bar = TopAppBar::new(if shared { "Shared note" } else { "Note" })
-            .action(
+        let title = if read_only {
+            "View only"
+        } else if shared {
+            "Shared note"
+        } else {
+            "Note"
+        };
+        let mut app_bar = TopAppBar::new(title);
+        if !read_only {
+            app_bar = app_bar.action(
                 if *preview.read() {
                     freya_icons::lucide::pencil()
                 } else {
@@ -77,18 +110,23 @@ impl Component for NotePage {
                     let mut preview = preview;
                     preview.toggle()
                 },
-            )
-            .action(freya_icons::lucide::ellipsis_vertical(), move || {
-                let mut menu_open = menu_open;
-                menu_open.set(true)
-            });
+            );
+        }
+        let app_bar = app_bar.action(freya_icons::lucide::ellipsis_vertical(), move || {
+            let mut menu_open = menu_open;
+            menu_open.set(true)
+        });
 
         let open_note = note.read().clone();
         // Over the editor and the preview alike.
         let here_now = open_note.clone().map(|note| HereNow { note });
         let body = match open_note {
             None => loading_state(Some("Opening note…"), c).into_element(),
-            Some(open) if *preview.read() => NotePreview { note: open }.into_element(),
+            Some(open) if *preview.read() || read_only => NotePreview {
+                note: open,
+                read_only,
+            }
+            .into_element(),
             Some(open) => rect()
                 .key(&room_id)
                 .expanded()
@@ -139,6 +177,22 @@ impl Component for NotePage {
                         .on_press(move |_| {
                             menu_open.set(false);
                             share()
+                        })
+                        .into_element(),
+                    ListItem::new("Settings")
+                        .icon(freya_icons::lucide::settings(), c.on_surface_variant)
+                        .supporting("People, permissions and details")
+                        .on_press(move |_| {
+                            menu_open.set(false);
+                            settings_open.set(true);
+                        })
+                        .into_element(),
+                    ListItem::new("Version history")
+                        .icon(freya_icons::lucide::history(), c.on_surface_variant)
+                        .supporting("See and restore earlier versions")
+                        .on_press(move |_| {
+                            menu_open.set(false);
+                            history_open.set(true);
                         })
                         .into_element(),
                     ListItem::new(if shared { "Leave note" } else { "Delete note" })
@@ -192,6 +246,26 @@ impl Component for NotePage {
             .into_element()
         });
 
+        let history = history_open()
+            .then(|| note.read().clone())
+            .flatten()
+            .map(|note| {
+                VersionHistory {
+                    note,
+                    on_close: EventHandler::new(move |_| history_open.set(false)),
+                }
+                .into_element()
+            });
+
+        if settings_open() {
+            return NoteSettings {
+                room_id: room_id.clone(),
+                title: summary.map(|s| s.title).unwrap_or_default(),
+                on_close: EventHandler::new(move |_| settings_open.set(false)),
+            }
+            .into_element();
+        }
+
         rect()
             .vertical()
             .expanded()
@@ -204,6 +278,7 @@ impl Component for NotePage {
                     let share = share.clone();
                     move |_| share()
                 }),
+                on_open: EventHandler::new(move |_| settings_open.set(true)),
             })
             .child(
                 rect()
@@ -214,5 +289,7 @@ impl Component for NotePage {
             )
             .child(slot(menu))
             .child(slot(confirm))
+            .child(slot(history))
+            .into_element()
     }
 }

@@ -464,6 +464,45 @@ fn sorted((a, b): (usize, usize)) -> (usize, usize) {
     (a.min(b), a.max(b))
 }
 
+/// The longest word looked up by the "/" menu.
+const SLASH_MAX: usize = 16;
+
+/// A "/" starting the cursor's line (after any indent) and the word typed
+/// after it so far: the "/" menu's query, with the slash's position (UTF-16).
+/// Not in a code block, nor once something else than a word follows it (a
+/// path, a fraction).
+pub fn slash_query(text: &str, cursor: usize) -> Option<(usize, String)> {
+    let at = to_byte(text, cursor);
+    let line = line_at(text, at);
+    let typed = text[line.start..at].trim_start_matches([' ', '\t']);
+    let query = typed.strip_prefix('/')?;
+    if query.chars().count() > SLASH_MAX || !query.chars().all(char::is_alphanumeric) {
+        return None;
+    }
+    let lines: Vec<&str> = text[..line.end].split('\n').collect();
+    if style_lines(lines.iter().copied())
+        .last()
+        .is_some_and(|style| style.block == Block::Code)
+    {
+        return None;
+    }
+    Some((to_u16(text, at - query.len() - 1), query.to_string()))
+}
+
+/// Replaces the "/word" from `slash` to `cursor` (UTF-16) with `block`, the
+/// cursor `caret` bytes into it.
+pub fn slash_replace(text: &str, slash: usize, cursor: usize, block: &str, caret: usize) -> Edit {
+    let (from, to) = (to_byte(text, slash), to_byte(text, cursor));
+    replace(text, from..to, block, (from + caret, from + caret))
+}
+
+/// Whether the line before the one holding `at` (UTF-16) has text: a
+/// divider under it would make it a heading.
+pub fn follows_text(text: &str, at: usize) -> bool {
+    let start = line_at(text, to_byte(text, at)).start;
+    start > 0 && !text[line_at(text, start - 1)].trim().is_empty()
+}
+
 /// What applies where the cursor is: the formatting bar's highlighted buttons.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Active {
@@ -1015,32 +1054,6 @@ pub fn continue_block(text: &str, newline: usize) -> Option<Edit> {
     let line = &text[prev.clone()];
     let prefix = Prefix::of(line);
     match prefix.block {
-        Block::Bullet | Block::Numbered | Block::Task(_) | Block::Quote => {
-            if line[prefix.len..].trim().is_empty() {
-                // Enter on an empty item ends the list: the item becomes a
-                // blank line, else what is typed next would join the last
-                // item (markdown's lazy continuation).
-                return Some(replace(
-                    text,
-                    prev.clone(),
-                    "",
-                    (prev.start + 1, prev.start + 1),
-                ));
-            }
-            let indent = &line[..prefix.indent];
-            let marker = &line[prefix.indent..prefix.len];
-            let new_prefix = match prefix.block {
-                Block::Numbered => {
-                    let digits: String = marker.chars().take_while(char::is_ascii_digit).collect();
-                    let delim = &marker[digits.len()..];
-                    format!("{indent}{}{delim}", digits.parse::<u64>().unwrap_or(0) + 1)
-                }
-                Block::Task(_) => format!("{indent}{}[ ] ", &marker[..2]),
-                _ => format!("{indent}{marker}"),
-            };
-            let at = n + 1 + new_prefix.len();
-            Some(replace(text, n + 1..n + 1, &new_prefix, (at, at)))
-        }
         // A row is never split (it would break the table): the newline goes,
         // and a row is added under it; on an empty last row, the table ends.
         Block::Table => {
@@ -1079,6 +1092,69 @@ pub fn continue_block(text: &str, newline: usize) -> Option<Edit> {
                 (at, at),
             ))
         }
-        _ => None,
+        _ => continue_item(text, n, prev),
     }
+}
+
+/// Enter at `n` (a newline, in `text`) after the line `prev`: the new line
+/// repeats its prefix: quotes (nested too), then a list marker (the next
+/// number, an unchecked box), else its indent. On an empty item, a list in
+/// a quote ends and leaves the quote; anything else ends as a blank line
+/// (else the next text would join the item: markdown's lazy continuation).
+fn continue_item(text: &str, n: usize, prev: Range<usize>) -> Option<Edit> {
+    let line = &text[prev.clone()];
+    let mut quoted = 0;
+    loop {
+        let rest = &line[quoted..];
+        let skip = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        let Some(after) = rest[skip..].strip_prefix('>') else {
+            break;
+        };
+        quoted += skip + 1 + usize::from(after.starts_with(' '));
+    }
+    let (quotes, inner) = line.split_at(quoted);
+    let item = Prefix::of(inner);
+    let indent = &inner[..item.indent];
+    let marker = match item.block {
+        Block::Bullet | Block::Numbered | Block::Task(_) => {
+            let marker = &inner[item.indent..item.len];
+            Some(match item.block {
+                Block::Numbered => {
+                    let digits: String = marker.chars().take_while(char::is_ascii_digit).collect();
+                    let delim = &marker[digits.len()..];
+                    format!("{indent}{}{delim}", digits.parse::<u64>().unwrap_or(0) + 1)
+                }
+                Block::Task(_) => format!("{indent}{}[ ] ", &marker[..2]),
+                _ => format!("{indent}{marker}"),
+            })
+        }
+        _ => None,
+    };
+    let content = &inner[if marker.is_some() {
+        item.len
+    } else {
+        item.indent
+    }..];
+    if content.trim().is_empty() {
+        return match (&marker, quotes.is_empty()) {
+            // A plain (or blank) line: nothing to go on with.
+            (None, true) => None,
+            (Some(_), false) => {
+                let at = prev.start + quotes.len();
+                Some(replace(text, prev.start..n + 1, quotes, (at, at)))
+            }
+            _ => Some(replace(
+                text,
+                prev.clone(),
+                "",
+                (prev.start + 1, prev.start + 1),
+            )),
+        };
+    }
+    let next = format!("{quotes}{}", marker.as_deref().unwrap_or(indent));
+    if next.is_empty() {
+        return None;
+    }
+    let at = n + 1 + next.len();
+    Some(replace(text, n + 1..n + 1, &next, (at, at)))
 }

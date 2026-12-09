@@ -173,6 +173,7 @@ pub fn show(text: &str, cursor: usize, kind: ImeKind) -> u64 {
                 ImeKind::Search => 1,
                 ImeKind::Password => 2,
                 ImeKind::Code => 3,
+                ImeKind::Next => 4,
             },
         ),
     );

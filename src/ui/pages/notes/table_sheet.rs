@@ -1,13 +1,15 @@
 //! Editing a note's table as a grid: a field per cell, rows and columns
 //! added and removed with buttons. What it writes back is markdown
-//! (`markdown_edit::write_table`): nobody types pipes.
+//! (`markdown_edit::write_table`): nobody types pipes. The keyboard's Next
+//! key (Enter on desktop) goes on to the next cell, past the last one to a
+//! new row.
 
 use std::collections::HashMap;
 
 use freya::prelude::*;
 
 use crate::app::navigation::{Back, use_back_handler};
-use crate::ui::components::{IconButton, TextBox, TextKind, adaptive_sheet, dialog_button};
+use crate::ui::components::{IconButton, SearchField, TextKind, adaptive_sheet, dialog_button};
 use crate::utils::const_values::AppColors;
 use crate::utils::insets::use_insets;
 use crate::utils::markdown_edit::Table;
@@ -19,6 +21,9 @@ const GRID_MAX_H: f32 = 340.;
 /// While the keyboard is up: the sheet must fit above it.
 const GRID_MAX_H_TYPING: f32 = 200.;
 const ROW_H: f32 = 52.;
+/// A grid row's height and the gap under it; the column bar's (with its gap).
+const ROW_PITCH: f32 = 50.;
+const BAR_H: f32 = REMOVE_W + 6.;
 const MAX_COLS: usize = 8;
 const MAX_ROWS: usize = 60;
 /// A remove button's size (also its empty spot's).
@@ -27,6 +32,8 @@ const REMOVE_W: f32 = 32.;
 /// Rows and columns have stable ids: cells are keyed by them, so removing a
 /// row doesn't hand its neighbours' fields to each other.
 type Cells = State<HashMap<(u64, u64), String>>;
+/// A cell, by its row's and column's ids.
+type CellKey = (u64, u64);
 
 #[derive(PartialEq)]
 pub(super) struct TableSheet {
@@ -55,6 +62,11 @@ impl Component for TableSheet {
             cells
         });
         let mut next_id = use_state(|| initial.rows.len().max(initial.columns()) as u64);
+        // The cell to focus next (its field takes it and clears it).
+        let mut focus_cell: State<Option<CellKey>> = use_state(|| None);
+        let mut vscroll = use_scroll_controller(ScrollConfig::default);
+        let mut hscroll = use_scroll_controller(ScrollConfig::default);
+        let mut view_w = use_state(|| 0f32);
         // Its fields go with it: so does the keyboard.
         use_drop(crate::utils::ime::dismiss);
         // The sheet sits above the keyboard: re-placed as it opens and closes.
@@ -119,6 +131,56 @@ impl Component for TableSheet {
                     ))
                     .into_element()
             }));
+        let grid_h = ((row_count as f32 + 0.7) * ROW_H).min(if typing {
+            GRID_MAX_H_TYPING
+        } else {
+            GRID_MAX_H
+        });
+        // Next: the cell on the right, else the next row's first, else a new
+        // row; scrolled into view.
+        let on_next = EventHandler::new(move |(row, col): CellKey| {
+            let row_ids = rows.peek().clone();
+            let col_ids = cols.peek().clone();
+            let (Some(r), Some(col)) = (
+                row_ids.iter().position(|id| *id == row),
+                col_ids.iter().position(|id| *id == col),
+            ) else {
+                return;
+            };
+            let (r, col) = if col + 1 < col_ids.len() {
+                (r, col + 1)
+            } else if r + 1 < row_ids.len() {
+                (r + 1, 0)
+            } else if row_ids.len() < MAX_ROWS {
+                let id = *next_id.peek();
+                next_id.set(id + 1);
+                rows.write().push(id);
+                (r + 1, 0)
+            } else {
+                crate::utils::ime::dismiss();
+                return;
+            };
+            let row_id = rows.peek()[r];
+            focus_cell.set(Some((row_id, col_ids[col])));
+            let top = BAR_H + r as f32 * ROW_PITCH;
+            let (_, y) = Into::<(f64, f64)>::into(vscroll);
+            let y = y as f32;
+            if top < y {
+                vscroll.scroll_to_y(f64::from(top));
+            } else if top + ROW_PITCH > y + grid_h {
+                vscroll.scroll_to_y(f64::from(top + ROW_PITCH - grid_h));
+            }
+            // The rows' remove buttons scroll too: the cell goes right of one.
+            let left = REMOVE_W + 6. + col as f32 * (CELL_W + 6.);
+            let (x, _) = Into::<(f64, f64)>::into(hscroll);
+            let (x, width) = (x as f32, *view_w.peek());
+            if left < x + REMOVE_W {
+                hscroll.scroll_to_x(f64::from((left - REMOVE_W - 6.).max(0.)));
+            } else if width > 0. && left + CELL_W > x + width {
+                hscroll.scroll_to_x(f64::from(left + CELL_W - width));
+            }
+        });
+
         let grid_rows = row_ids.iter().enumerate().map(|(n, &row)| {
             let header = n == 0;
             rect()
@@ -142,6 +204,8 @@ impl Component for TableSheet {
                             key: (row, col),
                             cells,
                             header,
+                            focus_cell,
+                            on_next: on_next.clone(),
                         })
                         .into_element()
                 }))
@@ -153,11 +217,6 @@ impl Component for TableSheet {
             .padding(Gaps::new(0., 0., 4., 0.))
             .child(column_bar)
             .children(grid_rows);
-        let grid_h = ((row_count as f32 + 0.7) * ROW_H).min(if typing {
-            GRID_MAX_H_TYPING
-        } else {
-            GRID_MAX_H
-        });
 
         let add_row = (row_count < MAX_ROWS).then(|| {
             add_button("Row", c, move || {
@@ -220,12 +279,15 @@ impl Component for TableSheet {
                     .color(c.on_surface_variant),
             )
             .child(
-                ScrollView::new()
+                ScrollView::new_controlled(vscroll)
                     .width(Size::fill())
                     .height(Size::px(grid_h))
                     .child(
-                        ScrollView::new()
+                        ScrollView::new_controlled(hscroll)
                             .direction(Direction::Horizontal)
+                            .on_sized(move |e: Event<SizedEventData>| {
+                                view_w.set_if_modified(e.area.width());
+                            })
                             .width(Size::fill())
                             .height(Size::auto())
                             .child(grid),
@@ -250,19 +312,26 @@ impl Component for TableSheet {
     }
 }
 
-/// One cell's field, kept in sync with `cells[key]`.
+/// One cell's field, kept in sync with `cells[key]`. Next (Enter) calls
+/// `on_next`; the field focuses itself when `focus_cell` names it.
 #[derive(PartialEq)]
 struct CellField {
-    key: (u64, u64),
+    key: CellKey,
     cells: Cells,
     header: bool,
+    focus_cell: State<Option<CellKey>>,
+    on_next: EventHandler<CellKey>,
 }
 
 impl Component for CellField {
     fn render(&self) -> impl IntoElement {
+        let c = use_app_colors();
         let cells = self.cells;
         let key = self.key;
+        let mut focus_cell = self.focus_cell;
         let text = use_state(|| cells.peek().get(&key).cloned().unwrap_or_default());
+        let a11y_id = use_a11y();
+        let dismiss = use_state(|| false);
         use_side_effect(move || {
             let value = text.read().clone();
             let mut cells = cells.write_unchecked();
@@ -270,14 +339,57 @@ impl Component for CellField {
                 cells.insert(key, value);
             }
         });
-        TextBox {
-            value: text,
-            placeholder: if self.header { "Header" } else { "" },
-            kind: TextKind::Plain,
-            auto_focus: false,
-            icon: None,
-            on_submit: None,
+        use_side_effect(move || {
+            if *focus_cell.read() == Some(key) {
+                focus_cell.set(None);
+                a11y_id.request_focus();
+            }
+        });
+        let placeholder = if self.header { "Header" } else { "" };
+        let on_next = self.on_next.clone();
+        let on_submit = EventHandler::new(move |_: String| on_next.call(key));
+        if !cfg!(target_os = "android") {
+            return Input::new(text)
+                .placeholder(placeholder)
+                .a11y_id(a11y_id)
+                .width(Size::fill())
+                .on_submit(on_submit)
+                .theme_colors(InputColorsThemePartial {
+                    background: Some(Preference::Specific(Color::from(c.surface_container))),
+                    focus_background: Some(Preference::Specific(Color::from(c.surface_container))),
+                    border_fill: Some(Preference::Specific(Color::TRANSPARENT)),
+                    focus_border_fill: Some(Preference::Specific(Color::from(c.primary))),
+                    ..Default::default()
+                })
+                .theme_layout(InputLayoutThemePartial {
+                    corner_radius: Some(Preference::Specific(CornerRadius::new_all(8.))),
+                    padding: Some(Preference::Specific(Gaps::new(10., 12., 10., 12.))),
+                })
+                .into_element();
         }
+        // `TextBox`'s look, with the Next key.
+        rect()
+            .horizontal()
+            .width(Size::fill())
+            .min_height(Size::px(44.))
+            .padding(Gaps::new(10., 2., 10., 12.))
+            .content(Content::Flex)
+            .cross_align(Alignment::Center)
+            .corner_radius(8.)
+            .background(c.surface_container)
+            .child(SearchField {
+                value: text,
+                placeholder,
+                kind: TextKind::Plain,
+                wrap: true,
+                on_submit,
+                dismiss,
+                auto_focus: false,
+                font_size: 16.,
+                a11y_id: Some(a11y_id),
+                next: true,
+            })
+            .into_element()
     }
 }
 
