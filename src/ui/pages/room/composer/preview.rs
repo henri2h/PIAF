@@ -4,7 +4,7 @@
 use freya::prelude::*;
 
 use crate::app::navigation::use_back_handler;
-use crate::ui::components::{ListItem, SearchField, TextKind, adaptive_sheet, dialog_button};
+use crate::ui::components::{ListItem, SearchField, TextKind, adaptive_sheet, dialog_actions};
 use crate::utils::media::{self, PickedFile, format_file_size};
 use crate::utils::{on_tokio, use_app_colors};
 
@@ -219,23 +219,13 @@ impl Component for AttachmentPreview {
         });
 
         let mut send_button = send;
-        let buttons = rect()
-            .horizontal()
-            .width(Size::fill())
-            .main_align(Alignment::End)
-            .spacing(8.)
-            .child(dialog_button(
-                "Cancel",
-                None,
-                c.primary,
-                EventHandler::new(move |_| pending.set(None)),
-            ))
-            .child(dialog_button(
-                "Send",
-                Some(c.primary),
-                c.on_primary,
-                EventHandler::new(move |_| send_button()),
-            ));
+        let buttons = dialog_actions(
+            EventHandler::new(move |_| pending.set(None)),
+            "Send",
+            c.primary,
+            EventHandler::new(move |_| send_button()),
+            c,
+        );
 
         let body = rect()
             .vertical()

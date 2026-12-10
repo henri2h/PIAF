@@ -15,7 +15,7 @@ impl Requester {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(WorkerTask::Login(username, password, tx))
-            .unwrap();
+            .map_err(|_| anyhow::anyhow!("worker stopped"))?;
         rx.await.map_err(|_| anyhow::anyhow!("worker dropped"))?
     }
 

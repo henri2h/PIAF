@@ -4,8 +4,8 @@ use std::sync::Arc;
 use freya::prelude::*;
 use matrix_sdk_ui::timeline::{EmbeddedEvent, TimelineItem, VirtualTimelineItem};
 
-use super::message_row::shows_row;
 use super::focus::row_key;
+use super::message_row::shows_row;
 use super::timeline_task::{TimelineEvents, TimelineHandle, TimelineMode, spawn_timeline};
 use super::timeline_view::scroll_anchor::left_at;
 

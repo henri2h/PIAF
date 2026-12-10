@@ -43,6 +43,7 @@ pub mod share_intent;
 pub mod social;
 pub mod spaces;
 pub mod store;
+pub mod swipe_actions;
 pub mod sync;
 pub mod time;
 pub mod timeline_diff;

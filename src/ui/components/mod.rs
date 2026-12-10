@@ -21,6 +21,7 @@ mod picked_users;
 mod primary_button;
 mod remote_carets;
 mod room_avatar;
+mod room_picker;
 mod search_box;
 mod search_field;
 mod search_input;
@@ -31,6 +32,7 @@ mod snackbar;
 #[cfg(any(target_os = "android", test))]
 mod swipe;
 mod text_box;
+pub(crate) mod text_editing;
 mod user_popup;
 mod verification_sheet;
 
@@ -40,9 +42,11 @@ pub use avatar::{Avatar, StackedAvatar};
 pub use bottom_sheet::bottom_sheet;
 pub use brand::{AuthSize, TAGLINE, brand_hero, brand_logo, use_auth_size};
 pub use chip::Chip;
-pub use dialog::{Dialog, confirm_dialog, dialog_button};
+pub use dialog::{
+    Dialog, confirm_dialog, dialog_actions, dialog_button, dialog_error, dialog_text,
+};
 pub use emoji_picker::EmojiPicker;
-pub use empty_state::{empty_state, loading_state};
+pub use empty_state::{empty_state, inline_loader, loading_state};
 pub use fab::{FAB_CLEARANCE, fab};
 pub use fade::{use_color_transition, use_fade, use_fading};
 pub use hoverable::{Hoverable, HoverableExt};
@@ -56,6 +60,7 @@ pub use picked_users::picked_users;
 pub use primary_button::{accept_decline, primary_button};
 pub use remote_carets::{RemoteMark, remote_carets};
 pub use room_avatar::{room_avatar, room_avatar_of};
+pub use room_picker::room_picker;
 pub use search_box::SearchBox;
 pub use search_field::{SearchField, TextKind, search_app_bar};
 pub use search_input::search_input;

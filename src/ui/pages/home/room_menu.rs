@@ -84,12 +84,6 @@ fn entry_row(entry: &Entry, text: &'static str, color: (u8, u8, u8), size: f32) 
         .child(label().text(text).font_size(15.).color(color))
 }
 
-fn archive(room_id: String) {
-    tokio::spawn(async move {
-        crate::utils::room_mailbox::archive_room(&room_id).await;
-    });
-}
-
 /// Leaves the room, closing it if it's open.
 fn leave(room_id: String) {
     run(room_id.clone(), RoomAction::Leave);
@@ -141,7 +135,7 @@ fn room_menu(s: &RoomSummary) -> Menu {
             Entry::Archive => menu.child(
                 MenuButton::new()
                     .on_press(move |_| {
-                        archive(room_id.clone());
+                        crate::utils::room_mailbox::spawn_archive(room_id.clone());
                         ContextMenu::close();
                     })
                     .child(entry_row(&Entry::Archive, "Archive", color, 16.)),
@@ -208,7 +202,7 @@ pub(super) fn room_sheet(mut sheet: State<Option<RoomSheet>>, c: AppColors) -> O
                 }
                 Entry::Archive => {
                     sheet.set(None);
-                    archive(room_id.clone());
+                    crate::utils::room_mailbox::spawn_archive(room_id.clone());
                 }
                 Entry::Leave(..) => sheet.set(Some(RoomSheet {
                     summary: summary.clone(),

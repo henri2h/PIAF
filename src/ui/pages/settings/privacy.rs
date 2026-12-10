@@ -1,7 +1,7 @@
 use freya::prelude::*;
 
 use super::switch_row::SwitchRow;
-use crate::ui::components::{PersonRow, TopAppBar, dialog_button};
+use crate::ui::components::{PersonRow, dialog_button};
 use crate::utils::avatars::AvatarSource;
 use crate::utils::prefs::{SEND_READ_RECEIPTS, SEND_TYPING};
 use crate::utils::{account, bridge_watch, on_tokio, use_app_colors};
@@ -78,38 +78,29 @@ impl Component for SettingsPrivacy {
                 .collect(),
         };
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Privacy"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(
-                        rect()
-                            .vertical()
-                            .width(Size::fill())
-                            .padding(Gaps::new(8., 0., 8., 0.))
-                            .child(super::section_label("Activity", c))
-                            .child(
-                                SwitchRow::pref("Send read receipts", &SEND_READ_RECEIPTS)
-                                    .supporting("Off: others don't see what you've read"),
-                            )
-                            .child(
-                                SwitchRow::pref("Send typing notifications", &SEND_TYPING)
-                                    .supporting("Others see when you're typing"),
-                            )
-                            .child(super::section_label("Ignored users", c))
-                            .child(super::note(
-                                "You don't see their messages or invites. They aren't told.",
-                                c.on_surface_variant,
-                            ))
-                            .children(ignored_section)
-                            .maybe_child(error.read().clone().map(|e| super::note(e, c.error))),
-                    ),
-            )
+        super::page(
+            "Privacy",
+            rect()
+                .vertical()
+                .width(Size::fill())
+                .padding(Gaps::new(8., 0., 8., 0.))
+                .child(super::section_label("Activity", c))
+                .child(
+                    SwitchRow::pref("Send read receipts", &SEND_READ_RECEIPTS)
+                        .supporting("Off: others don't see what you've read"),
+                )
+                .child(
+                    SwitchRow::pref("Send typing notifications", &SEND_TYPING)
+                        .supporting("Others see when you're typing"),
+                )
+                .child(super::section_label("Ignored users", c))
+                .child(super::note(
+                    "You don't see their messages or invites. They aren't told.",
+                    c.on_surface_variant,
+                ))
+                .children(ignored_section)
+                .maybe_child(error.read().clone().map(|e| super::note(e, c.error))),
+            c,
+        )
     }
 }

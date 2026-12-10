@@ -47,6 +47,19 @@ pub(crate) fn find_app_class<'a>(
     Some(jni::objects::JClass::from(cls_obj))
 }
 
+/// Runs `f` with this thread's JNI env and the app class `class_name`
+/// (`dev/piaf/app/ShareSheet`); `Err` when the JVM or the class is missing.
+pub(crate) fn with_app_class<T>(
+    class_name: &str,
+    f: impl FnOnce(&mut jni::JNIEnv<'_>, &jni::objects::JClass<'_>) -> jni::errors::Result<T>,
+) -> jni::errors::Result<T> {
+    let vm = JAVA_VM.get().ok_or(jni::errors::Error::NullPtr("JavaVM"))?;
+    let mut env = vm.attach_current_thread()?;
+    let class =
+        find_app_class(&mut env, class_name).ok_or(jni::errors::Error::NullPtr("app class"))?;
+    f(&mut env, &class)
+}
+
 /// Called after every sync batch on Android: checks the active account's
 /// notified rooms (stored in Kotlin SharedPreferences) and cancels the
 /// notifications of rooms read since — including on a different device.
@@ -149,7 +162,12 @@ pub fn notify_from_sync(account: &str, room_id: &str, event_id: &str) {
             cls,
             "notifyFromSync",
             "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-            &[ctx.into(), (&account).into(), (&room_id).into(), (&event_id).into()],
+            &[
+                ctx.into(),
+                (&account).into(),
+                (&room_id).into(),
+                (&event_id).into(),
+            ],
         )
         .ok()
         .map(|_| ())

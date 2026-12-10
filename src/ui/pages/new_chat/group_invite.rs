@@ -2,7 +2,7 @@ use freya::prelude::*;
 
 use crate::ui::components::picked_users;
 
-use crate::ui::components::{IconButton, slot};
+use crate::ui::components::{IconButton, inline_loader, slot};
 
 use crate::{
     Route,
@@ -81,12 +81,7 @@ impl Component for NewGroup {
             })))
             // Search results / spinner / suggestions
             .child(if is_searching {
-                rect()
-                    .width(Size::fill())
-                    .height(Size::px(80.))
-                    .center()
-                    .child(CircularLoader::new().size(28.))
-                    .into_element()
+                inline_loader().into_element()
             } else {
                 let show_label = is_empty_search && has_suggestions && !display_list.is_empty();
                 let mut list = rect()
@@ -94,17 +89,7 @@ impl Component for NewGroup {
                     .width(Size::fill())
                     .height(Size::flex(1.0));
                 if show_label {
-                    list = list.child(
-                        rect()
-                            .width(Size::fill())
-                            .padding(Gaps::new(4., 16., 4., 16.))
-                            .child(
-                                label()
-                                    .text("Recent contacts")
-                                    .font_size(12.)
-                                    .color(c.on_surface_muted),
-                            ),
-                    );
+                    list = list.child(super::recent_contacts_label(c));
                 }
                 let mut rows = rect().vertical().width(Size::fill());
                 for user in display_list {

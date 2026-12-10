@@ -17,7 +17,9 @@ pub fn format_ms(ms: u64) -> String {
 
 /// Time of day, e.g. "14:05": a message's time under a day divider.
 pub fn format_time_of_day(ts: MilliSecondsSinceUnixEpoch) -> String {
-    local(ts).map(|dt| dt.format("%H:%M").to_string()).unwrap_or_default()
+    local(ts)
+        .map(|dt| dt.format("%H:%M").to_string())
+        .unwrap_or_default()
 }
 
 pub fn format_timestamp(ts: MilliSecondsSinceUnixEpoch) -> String {

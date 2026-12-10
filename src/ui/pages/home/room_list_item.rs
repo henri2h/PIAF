@@ -175,7 +175,7 @@ impl Component for RoomListItem {
         let summary = s.clone();
         let on_menu: OnMenu =
             Rc::new(move |from_down| open_room_menu(&summary, from_down, list_ctx));
-        interaction.attach(outer, room_id, c, highlighted, on_menu)
+        interaction.attach(outer, s, c, highlighted, on_menu)
     }
 }
 

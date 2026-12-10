@@ -1,6 +1,6 @@
 use freya::prelude::*;
 
-use crate::ui::components::{Dialog, dialog_button};
+use crate::ui::components::{Dialog, dialog_actions, dialog_error};
 use crate::ui::pages::settings::security::password_dialog::secret_field;
 use crate::utils::recovery::Failure;
 use crate::utils::{account, on_tokio, use_app_colors};
@@ -62,31 +62,13 @@ impl Component for ChangePasswordDialog {
             .child(secret_field(current, "Current password", true, s1, c))
             .child(secret_field(new, "New password", false, s2, c))
             .child(secret_field(confirm, "Confirm new password", false, s3, c))
-            .maybe_child(error.read().clone().map(|e| {
-                label()
-                    .width(Size::fill())
-                    .text(e)
-                    .font_size(13.)
-                    .color(c.error)
-            }))
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .main_align(Alignment::End)
-                    .spacing(8.)
-                    .child(dialog_button(
-                        "Cancel",
-                        None,
-                        c.primary,
-                        self.on_close.clone(),
-                    ))
-                    .child(dialog_button(
-                        if is_busy { "Changing…" } else { "Change" },
-                        Some(c.primary),
-                        c.on_primary,
-                        EventHandler::new(move |_| s4()),
-                    )),
-            )
+            .maybe_child(error.read().clone().map(|e| dialog_error(e, c)))
+            .child(dialog_actions(
+                self.on_close.clone(),
+                if is_busy { "Changing…" } else { "Change" },
+                c.primary,
+                EventHandler::new(move |_| s4()),
+                c,
+            ))
     }
 }

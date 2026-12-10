@@ -310,12 +310,12 @@ pub async fn get_read_rooms(client: &Client, entries: Vec<(String, u64)>) -> Vec
             .ok()
             .flatten();
 
-        if let Some((_receipt_event_id, receipt)) = receipt {
-            if let Some(ts) = receipt.ts {
-                let receipt_ms = u64::from(ts.get());
-                if receipt_ms >= notif_ts_ms {
-                    read.push(room_id_str);
-                }
+        if let Some((_receipt_event_id, receipt)) = receipt
+            && let Some(ts) = receipt.ts
+        {
+            let receipt_ms = u64::from(ts.get());
+            if receipt_ms >= notif_ts_ms {
+                read.push(room_id_str);
             }
         }
     }

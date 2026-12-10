@@ -2,7 +2,6 @@ use freya::prelude::*;
 
 use super::notification_rules::NotificationRules;
 use super::switch_row::SwitchRow;
-use crate::ui::components::TopAppBar;
 #[cfg(target_os = "android")]
 use crate::utils::const_values::AppColors;
 use crate::utils::use_app_colors;
@@ -82,59 +81,54 @@ impl Component for SettingsNotifications {
         let (endpoint, on_server, busy, gateway) =
             (_endpoint.clone(), _on_server, _busy, _gateway.clone());
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Notifications"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(
-                        rect()
-                            .vertical()
-                            .width(Size::fill())
-                            .padding(Gaps::new(8., 0., 8., 0.))
-                            .child(NotificationRules {})
-                            .child(super::section_label("This device", c))
-                            .maybe_child((!cfg!(target_os = "android")).then(|| {
-                                SwitchRow::pref(
-                                    "Desktop notifications",
-                                    &crate::utils::prefs::DESKTOP_NOTIFICATIONS,
-                                )
-                                .supporting("While PIAF is in the background")
-                            })),
-                    )
-                    .child(
-                        rect()
-                            .vertical()
-                            .width(Size::fill())
-                            .padding(Gaps::new(8., 24., 24., 24.))
-                            .spacing(16.)
-                            .child({
-                                #[cfg(target_os = "android")]
-                                let el = notifications_content(
-                                    endpoint,
-                                    on_server,
-                                    busy,
-                                    gateway,
-                                    pusher_list,
-                                    push_endpoint,
-                                    pusher_active,
-                                    push_busy,
-                                    gateway_url,
-                                    gateway_input,
-                                    gateway_saving,
-                                    c,
-                                );
-                                #[cfg(not(target_os = "android"))]
-                                let el = rect().into_element();
-                                el
-                            }),
-                    ),
-            )
+        let content = rect().vertical().width(Size::fill()).child(
+            rect()
+                .vertical()
+                .width(Size::fill())
+                .child(
+                    rect()
+                        .vertical()
+                        .width(Size::fill())
+                        .padding(Gaps::new(8., 0., 8., 0.))
+                        .child(NotificationRules {})
+                        .child(super::section_label("This device", c))
+                        .maybe_child((!cfg!(target_os = "android")).then(|| {
+                            SwitchRow::pref(
+                                "Desktop notifications",
+                                &crate::utils::prefs::DESKTOP_NOTIFICATIONS,
+                            )
+                            .supporting("While PIAF is in the background")
+                        })),
+                )
+                .child(
+                    rect()
+                        .vertical()
+                        .width(Size::fill())
+                        .padding(Gaps::new(8., 24., 24., 24.))
+                        .spacing(16.)
+                        .child({
+                            #[cfg(target_os = "android")]
+                            let el = notifications_content(
+                                endpoint,
+                                on_server,
+                                busy,
+                                gateway,
+                                pusher_list,
+                                push_endpoint,
+                                pusher_active,
+                                push_busy,
+                                gateway_url,
+                                gateway_input,
+                                gateway_saving,
+                                c,
+                            );
+                            #[cfg(not(target_os = "android"))]
+                            let el = rect().into_element();
+                            el
+                        }),
+                ),
+        );
+        super::page("Notifications", content, c)
     }
 }
 
@@ -163,8 +157,8 @@ fn notifications_content(
     };
 
     let endpoint_display = endpoint.clone().map(|url| {
-        if url.len() > 52 {
-            format!("{}…", &url[..52])
+        if url.chars().count() > 52 {
+            format!("{}…", url.chars().take(52).collect::<String>())
         } else {
             url
         }
@@ -330,12 +324,9 @@ fn notifications_content(
                 *push_busy.write() = true;
                 spawn(async move {
                     let result = crate::utils::push::reregister(&client).await;
-                    match result {
-                        Ok(ep) => {
-                            *push_endpoint.write() = Some(ep);
-                            *pusher_active.write() = true;
-                        }
-                        Err(_) => {}
+                    if let Ok(ep) = result {
+                        *push_endpoint.write() = Some(ep);
+                        *pusher_active.write() = true;
                     }
                     *push_busy.write() = false;
                 });

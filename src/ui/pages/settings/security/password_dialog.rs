@@ -1,6 +1,6 @@
 use freya::prelude::*;
 
-use crate::ui::components::{Dialog, TextBox, TextKind, dialog_button};
+use crate::ui::components::{Dialog, TextBox, TextKind, dialog_actions, dialog_error, dialog_text};
 use crate::utils::const_values::AppColors;
 use crate::utils::use_app_colors;
 
@@ -51,39 +51,15 @@ impl Component for PasswordDialog {
         let submit_press = submit;
         Dialog::new(move |_| on_cancel.call(()))
             .title("Confirm it's you")
-            .child(
-                label()
-                    .width(Size::fill())
-                    .text(self.message)
-                    .font_size(14.)
-                    .color(c.on_surface_variant),
-            )
+            .child(dialog_text(self.message, c))
             .child(secret_field(password, "Password", true, submit_enter, c))
-            .maybe_child(self.error.clone().map(|error| {
-                label()
-                    .width(Size::fill())
-                    .text(error)
-                    .font_size(13.)
-                    .color(c.error)
-            }))
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .main_align(Alignment::End)
-                    .spacing(8.)
-                    .child(dialog_button(
-                        "Cancel",
-                        None,
-                        c.primary,
-                        self.on_cancel.clone(),
-                    ))
-                    .child(dialog_button(
-                        "Continue",
-                        Some(c.primary),
-                        c.on_primary,
-                        EventHandler::new(move |_| submit_press()),
-                    )),
-            )
+            .maybe_child(self.error.clone().map(|e| dialog_error(e, c)))
+            .child(dialog_actions(
+                self.on_cancel.clone(),
+                "Continue",
+                c.primary,
+                EventHandler::new(move |_| submit_press()),
+                c,
+            ))
     }
 }

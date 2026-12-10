@@ -104,11 +104,6 @@ pub fn bot_network(user_id: &str) -> Option<&'static str> {
         .map(|(_, network)| *network)
 }
 
-/// Whether `user_id` is the bridge's bot.
-pub fn is_bot(info: &BridgeInfo, user_id: &str) -> bool {
-    info.bot.as_deref() == Some(user_id) || bot_network(user_id).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use matrix_sdk::ruma::exports::serde_json::json;

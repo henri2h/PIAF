@@ -98,7 +98,11 @@ async fn warm(room: &matrix_sdk::Room) {
         return;
     }
     let missing = u16::try_from(EVENTS - held).unwrap_or(u16::MAX);
-    let _ = tokio::time::timeout(ROOM_TIMEOUT, cache.pagination().run_backwards_until(missing)).await;
+    let _ = tokio::time::timeout(
+        ROOM_TIMEOUT,
+        cache.pagination().run_backwards_until(missing),
+    )
+    .await;
 }
 
 /// Events stored by a push's catch-up: about a screen.

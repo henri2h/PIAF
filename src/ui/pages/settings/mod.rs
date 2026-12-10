@@ -16,6 +16,7 @@ mod notifications;
 mod privacy;
 mod profile;
 mod security;
+mod swipe_settings;
 mod switch_row;
 pub(crate) use switch_row::SwitchRow;
 
@@ -66,119 +67,110 @@ impl Component for Settings {
         });
         let encryption_line = *encryption.read();
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Settings"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(
-                        rect()
-                            .vertical()
-                            .width(Size::fill())
-                            .padding(Gaps::new(8., 0., 8., 0.))
-                            .child(section_label("Account", c))
-                            .child(nav_row(
-                                "Profile",
-                                Some(user_id.as_str()),
-                                freya_icons::lucide::user(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsProfile);
-                                }),
-                            ))
-                            .child(nav_row(
-                                "Account",
-                                Some("Password, email, deactivation"),
-                                freya_icons::lucide::key_round(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsAccount);
-                                }),
-                            ))
-                            .child(section_label("Privacy & Security", c))
-                            .child(nav_row(
-                                "Encryption & Sessions",
-                                Some(encryption_line),
-                                freya_icons::lucide::shield(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsSecurity);
-                                }),
-                            ))
-                            .child(nav_row(
-                                "Privacy",
-                                Some("Read receipts, typing, ignored users"),
-                                freya_icons::lucide::eye_off(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsPrivacy);
-                                }),
-                            ))
-                            .child(section_label("System", c))
-                            .child(nav_row(
-                                "Notifications",
-                                Some("Chats, mentions, keywords"),
-                                freya_icons::lucide::bell(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsNotifications);
-                                }),
-                            ))
-                            .child(section_label("Appearance", c))
-                            .child(nav_row(
-                                "Appearance",
-                                Some(theme_label),
-                                freya_icons::lucide::sun_moon(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsAppearance);
-                                }),
-                            ))
-                            .child(section_label("More", c))
-                            .child(nav_row(
-                                "Advanced",
-                                None,
-                                freya_icons::lucide::wrench(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsAdvanced);
-                                }),
-                            ))
-                            .child(nav_row(
-                                "About & Help",
-                                Some(env!("CARGO_PKG_VERSION")),
-                                freya_icons::lucide::info(),
-                                c,
-                                Arc::new(|| {
-                                    crate::app::navigation::push(Route::SettingsAbout);
-                                }),
-                            ))
-                            .child(section_label("Session", c))
-                            .child(
-                                ListItem::new(if is_signing_out {
-                                    "Signing out…"
-                                } else {
-                                    "Sign out"
-                                })
-                                .icon(freya_icons::lucide::log_out(), c.error)
-                                .chevron()
-                                .destructive()
-                                .on_press(move |_| {
-                                    if !is_signing_out {
-                                        confirm_sign_out.set(true);
-                                    }
-                                }),
-                            ),
-                    ),
-            )
-            .maybe_child(
-                (*confirm_sign_out.read()).then(|| sign_out_confirm(confirm_sign_out, signing_out)),
-            )
+        page(
+            "Settings",
+            rect()
+                .vertical()
+                .width(Size::fill())
+                .padding(Gaps::new(8., 0., 8., 0.))
+                .child(section_label("Account", c))
+                .child(nav_row(
+                    "Profile",
+                    Some(user_id.as_str()),
+                    freya_icons::lucide::user(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsProfile);
+                    }),
+                ))
+                .child(nav_row(
+                    "Account",
+                    Some("Password, email, deactivation"),
+                    freya_icons::lucide::key_round(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsAccount);
+                    }),
+                ))
+                .child(section_label("Privacy & Security", c))
+                .child(nav_row(
+                    "Encryption & Sessions",
+                    Some(encryption_line),
+                    freya_icons::lucide::shield(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsSecurity);
+                    }),
+                ))
+                .child(nav_row(
+                    "Privacy",
+                    Some("Read receipts, typing, ignored users"),
+                    freya_icons::lucide::eye_off(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsPrivacy);
+                    }),
+                ))
+                .child(section_label("System", c))
+                .child(nav_row(
+                    "Notifications",
+                    Some("Chats, mentions, keywords"),
+                    freya_icons::lucide::bell(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsNotifications);
+                    }),
+                ))
+                .child(section_label("Appearance", c))
+                .child(nav_row(
+                    "Appearance",
+                    Some(theme_label),
+                    freya_icons::lucide::sun_moon(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsAppearance);
+                    }),
+                ))
+                .child(section_label("More", c))
+                .child(nav_row(
+                    "Advanced",
+                    None,
+                    freya_icons::lucide::wrench(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsAdvanced);
+                    }),
+                ))
+                .child(nav_row(
+                    "About & Help",
+                    Some(env!("CARGO_PKG_VERSION")),
+                    freya_icons::lucide::info(),
+                    c,
+                    Arc::new(|| {
+                        crate::app::navigation::push(Route::SettingsAbout);
+                    }),
+                ))
+                .child(section_label("Session", c))
+                .child(
+                    ListItem::new(if is_signing_out {
+                        "Signing out…"
+                    } else {
+                        "Sign out"
+                    })
+                    .icon(freya_icons::lucide::log_out(), c.error)
+                    .chevron()
+                    .destructive()
+                    .on_press(move |_| {
+                        if !is_signing_out {
+                            confirm_sign_out.set(true);
+                        }
+                    }),
+                ),
+            c,
+        )
+        .maybe_child(
+            (*confirm_sign_out.read()).then(|| sign_out_confirm(confirm_sign_out, signing_out)),
+        )
     }
 }
 
@@ -230,6 +222,22 @@ pub(super) fn note(text: impl Into<String>, color: (u8, u8, u8)) -> Element {
                 .color(color),
         )
         .into_element()
+}
+
+/// A settings page: its app bar over `content`, which scrolls.
+pub(super) fn page(title: &'static str, content: impl IntoElement, c: AppColors) -> Rect {
+    rect()
+        .expanded()
+        .vertical()
+        .content(Content::Flex)
+        .background(c.surface)
+        .child(TopAppBar::new(title))
+        .child(
+            ScrollView::new()
+                .width(Size::fill())
+                .height(Size::flex(1.))
+                .child(content),
+        )
 }
 
 pub(super) fn section_label(text: &str, c: AppColors) -> Element {

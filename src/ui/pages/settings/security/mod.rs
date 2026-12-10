@@ -6,7 +6,7 @@ use freya_icons::lucide;
 use matrix_sdk::encryption::VerificationState;
 use matrix_sdk::encryption::recovery::RecoveryState;
 
-use crate::ui::components::{ListItem, TopAppBar, confirm_dialog};
+use crate::ui::components::{ListItem, confirm_dialog};
 use crate::utils::const_values::AppColors;
 use crate::utils::recovery::{self, Backup, Failure, Session, Status};
 use crate::utils::{bridge_watch, on_tokio, use_app_colors, verification};
@@ -235,14 +235,8 @@ impl Component for SettingsSecurity {
             }
         }
         if let Some(text) = notice.read().clone() {
-            content = content.child(
-                label()
-                    .width(Size::fill())
-                    .margin(Gaps::new(4., 16., 4., 16.))
-                    .text(text)
-                    .font_size(13.)
-                    .color(c.error),
-            );
+            // Padded, not a margin: a fill-width label with one overflows.
+            content = content.child(super::note(text, c.error));
         }
         if let Some(Ok(s)) = &status_now {
             content = content.children(advanced_section(
@@ -325,18 +319,7 @@ impl Component for SettingsSecurity {
             }
         });
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Encryption & Sessions"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(content),
-            )
+        super::page("Encryption & Sessions", content, c)
             .maybe_child(sheet)
             .maybe_child(confirm_el)
             .maybe_child(password_el)

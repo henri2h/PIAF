@@ -29,7 +29,7 @@ pub fn restart() -> ! {
 #[cfg(target_os = "android")]
 fn relaunch_activity() -> jni::errors::Result<()> {
     use crate::utils::push::{ANDROID_APP_CONTEXT, JAVA_VM};
-    use jni::objects::{JObject, JValue};
+    use jni::objects::JValue;
 
     const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
     const FLAG_ACTIVITY_CLEAR_TASK: i32 = 0x0000_8000;
@@ -76,7 +76,7 @@ fn relaunch_activity() -> jni::errors::Result<()> {
         ctx,
         "startActivity",
         "(Landroid/content/Intent;)V",
-        &[JValue::Object(&JObject::from(intent))],
+        &[JValue::Object(&intent)],
     )?;
     Ok(())
 }

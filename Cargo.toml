@@ -30,7 +30,6 @@ freya-icons = { git = "https://github.com/henri2h/freya", branch = "henri2h/mome
 freya-metrics-plugin = { git = "https://github.com/henri2h/freya", branch = "henri2h/momentum" }
 freya-router = { git = "https://github.com/henri2h/freya", branch = "henri2h/momentum" }
 freya-query = { git = "https://github.com/henri2h/freya", branch = "henri2h/momentum" }
-freya-radio = { git = "https://github.com/henri2h/freya", branch = "henri2h/momentum" }
 ruma = { version = "0.17.1", features = ["client-api-c"] }
 matrix-sdk = { version = "0.19.1", default-features = false, features = [
   # TLS for the HTTP client (0.19 makes it a feature; aws-lc-rs, as before).
@@ -50,7 +49,6 @@ matrix-sdk-crypto = "0.19.1"
 # Store key migration (`utils/matrix.rs`): same versions as matrix-sdk-sqlite's.
 matrix-sdk-store-encryption = "0.19.1"
 rusqlite = "0.40"
-color-eyre = "0.6.5"
 serde = { version = "1.0.228", features = ["derive"] }
 anyhow = "1.0.100"
 dirs = "6.0.0"

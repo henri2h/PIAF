@@ -2,8 +2,8 @@ use freya::prelude::*;
 
 use crate::{
     Route,
-    ui::components::{ListItem, PersonRow, SearchBox, TopAppBar},
-    utils::use_app_colors,
+    ui::components::{ListItem, PersonRow, SearchBox, TopAppBar, inline_loader},
+    utils::{const_values::AppColors, use_app_colors},
 };
 
 pub mod draft;
@@ -104,12 +104,7 @@ impl Component for NewChat {
             )
             // Results / spinner / suggestions
             .child(if is_searching {
-                rect()
-                    .width(Size::fill())
-                    .height(Size::px(80.))
-                    .center()
-                    .child(CircularLoader::new().size(28.))
-                    .into_element()
+                inline_loader().into_element()
             } else {
                 let count = display_list.len();
                 let show_label = is_empty_search && has_suggestions && count > 0;
@@ -119,17 +114,7 @@ impl Component for NewChat {
                     .height(Size::flex(1.0))
                     .content(Content::Flex);
                 if show_label {
-                    list = list.child(
-                        rect()
-                            .width(Size::fill())
-                            .padding(Gaps::new(4., 16., 4., 16.))
-                            .child(
-                                label()
-                                    .text("Recent contacts")
-                                    .font_size(12.)
-                                    .color(c.on_surface_muted),
-                            ),
-                    );
+                    list = list.child(recent_contacts_label(c));
                 }
                 list.child(
                     VirtualScrollView::new_with_data(display_list, move |item, users| {
@@ -167,4 +152,17 @@ impl Component for NewChat {
                     .child(label().text(msg).font_size(13.).color(c.error))
             }))
     }
+}
+
+/// The heading over the DM contacts suggested before anything is typed.
+fn recent_contacts_label(c: AppColors) -> Rect {
+    rect()
+        .width(Size::fill())
+        .padding(Gaps::new(4., 16., 4., 16.))
+        .child(
+            label()
+                .text("Recent contacts")
+                .font_size(12.)
+                .color(c.on_surface_muted),
+        )
 }

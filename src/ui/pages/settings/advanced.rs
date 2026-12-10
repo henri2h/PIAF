@@ -2,7 +2,7 @@ use freya::prelude::*;
 use freya_icons::lucide;
 
 use super::switch_row::SwitchRow;
-use crate::ui::components::{ListItem, TopAppBar};
+use crate::ui::components::ListItem;
 use crate::utils::prefs::SHOW_HIDDEN_EVENTS;
 use crate::utils::use_app_colors;
 
@@ -48,30 +48,21 @@ impl Component for SettingsAdvanced {
                 .into_element()
         };
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Advanced"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(
-                        rect()
-                            .vertical()
-                            .width(Size::fill())
-                            .padding(Gaps::new(8., 0., 8., 0.))
-                            .child(super::section_label("Timeline", c))
-                            .child(
-                                SwitchRow::pref("Show hidden events", &SHOW_HIDDEN_EVENTS)
-                                    .supporting("Name, avatar and room setting changes"),
-                            )
-                            .child(super::section_label("This session", c))
-                            .child(copy_row("User ID", user_id, lucide::at_sign()))
-                            .child(copy_row("Device ID", device_id, lucide::smartphone())),
-                    ),
-            )
+        super::page(
+            "Advanced",
+            rect()
+                .vertical()
+                .width(Size::fill())
+                .padding(Gaps::new(8., 0., 8., 0.))
+                .child(super::section_label("Timeline", c))
+                .child(
+                    SwitchRow::pref("Show hidden events", &SHOW_HIDDEN_EVENTS)
+                        .supporting("Name, avatar and room setting changes"),
+                )
+                .child(super::section_label("This session", c))
+                .child(copy_row("User ID", user_id, lucide::at_sign()))
+                .child(copy_row("Device ID", device_id, lucide::smartphone())),
+            c,
+        )
     }
 }

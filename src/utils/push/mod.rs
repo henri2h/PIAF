@@ -7,12 +7,12 @@ mod payload;
 pub mod sync_notify;
 
 #[cfg(target_os = "android")]
-pub(crate) use android::find_app_class;
-#[cfg(target_os = "android")]
 pub use android::{
     ANDROID_APP_CONTEXT, APP_CLASS_LOADER, JAVA_VM, cancel_read_notifications_after_sync,
     register_accounts_push,
 };
+#[cfg(target_os = "android")]
+pub(crate) use android::{find_app_class, with_app_class};
 pub use payload::{
     NotifOutcome, NotifPayload, fetch_event_image, fetch_notification_payload, get_read_rooms,
 };
@@ -76,16 +76,14 @@ pub async fn set_push_gateway(gateway: &str) {
 /// Read the persisted UP endpoint (if any) and register it with the homeserver.
 pub async fn register_pusher_if_stored(client: &Client, dir: &Path) {
     let file = endpoint_file(dir);
-    match fs::read_to_string(&file).await {
-        Ok(endpoint) => {
-            let endpoint = endpoint.trim().to_string();
-            if !endpoint.is_empty() {
-                // Never log the endpoint: anyone holding it can push to this device.
-                tracing::info!("Registering persisted UP pusher");
-                register_pusher(client, dir, &endpoint).await;
-            }
+    // No file: no endpoint stored yet, nothing to do.
+    if let Ok(endpoint) = fs::read_to_string(&file).await {
+        let endpoint = endpoint.trim().to_string();
+        if !endpoint.is_empty() {
+            // Never log the endpoint: anyone holding it can push to this device.
+            tracing::info!("Registering persisted UP pusher");
+            register_pusher(client, dir, &endpoint).await;
         }
-        Err(_) => {} // no endpoint stored yet — nothing to do
     }
 }
 
@@ -314,6 +312,6 @@ pub async fn get_registered_pushers(client: &Client) -> Vec<PusherInfo> {
         .collect();
 
     // Most-recently-active first; pushers without a timestamp go last.
-    infos.sort_by(|a, b| b.last_seen_ts.cmp(&a.last_seen_ts));
+    infos.sort_by_key(|info| std::cmp::Reverse(info.last_seen_ts));
     infos
 }

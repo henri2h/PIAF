@@ -178,9 +178,10 @@ pub unsafe extern "C" fn Java_dev_piaf_app_PushReceiver_00024NativeBridge_native
     account: JString,
     room_id: JString,
 ) {
-    let (Some(account), Some(room_id)) =
-        (read_string(&mut env, &account), read_string(&mut env, &room_id))
-    else {
+    let (Some(account), Some(room_id)) = (
+        read_string(&mut env, &account),
+        read_string(&mut env, &room_id),
+    ) else {
         return;
     };
     with_client(&account, |client| async move {

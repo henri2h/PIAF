@@ -3,7 +3,6 @@
 
 pub mod app;
 pub mod logging;
-mod scratch_anchor;
 pub mod ui;
 pub mod utils;
 

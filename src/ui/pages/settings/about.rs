@@ -1,7 +1,7 @@
 use freya::prelude::*;
 use freya_icons::lucide;
 
-use crate::ui::components::{ListItem, TopAppBar, confirm_dialog};
+use crate::ui::components::{ListItem, confirm_dialog};
 use crate::utils::recovery::Failure;
 use crate::utils::{account, on_tokio, use_app_colors};
 
@@ -123,18 +123,6 @@ impl Component for SettingsAbout {
             )
         });
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("About & Help"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(content),
-            )
-            .maybe_child(dialog)
+        super::page("About & Help", content, c).maybe_child(dialog)
     }
 }

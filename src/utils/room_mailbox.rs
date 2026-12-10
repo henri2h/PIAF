@@ -68,6 +68,26 @@ pub async fn load_room_mailbox(client: &matrix_sdk::Client) {
     }
 }
 
+/// Whether the room is in the Recontact mailbox.
+pub fn is_recontact(room_id: &str) -> bool {
+    crate::ROOM_MAILBOX_RX
+        .get()
+        .expect("not initialized")
+        .borrow()
+        .get(room_id)
+        .is_some_and(|m| m.recontact)
+}
+
+/// [`toggle_recontact`] started from the UI.
+pub fn spawn_toggle_recontact(room_id: String) {
+    tokio::spawn(async move { toggle_recontact(&room_id).await });
+}
+
+/// [`archive_room`] started from the UI.
+pub fn spawn_archive(room_id: String) {
+    tokio::spawn(async move { archive_room(&room_id).await });
+}
+
 /// Toggle the "recontact" tag on a room and publish the updated cache.
 pub async fn toggle_recontact(room_id: &str) {
     let Some(room) = crate::utils::matrix::get_room(room_id) else {

@@ -5,7 +5,7 @@ use freya::prelude::*;
 use crate::ui::components::picked_users;
 use freya_icons::lucide;
 
-use crate::ui::components::{PersonRow, SearchBox, TopAppBar, slot};
+use crate::ui::components::{PersonRow, SearchBox, TopAppBar, inline_loader, slot};
 use crate::ui::pages::new_chat::use_user_search::{UserSearch, use_user_search};
 use crate::utils::users::UserInfo;
 use crate::utils::{on_tokio, use_app_colors};
@@ -106,12 +106,7 @@ impl Component for RoomInvite {
         });
 
         let results = if *searching.read() {
-            rect()
-                .width(Size::fill())
-                .height(Size::px(80.))
-                .center()
-                .child(CircularLoader::new().size(28.))
-                .into_element()
+            inline_loader().into_element()
         } else {
             let in_room = in_room.read().clone();
             ScrollView::new()

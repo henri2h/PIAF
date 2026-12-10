@@ -221,15 +221,8 @@ impl Component for SearchField {
             // Shown through the IME bridge (Android).
             .a11y_app_keyboard()
             .on_key_down(on_key_down)
-            .on_key_up(move |e: Event<KeyboardEventData>| {
-                editable.process_event(EditableEvent::KeyUp { key: &e.key });
-            })
-            .on_global_pointer_up(move |e: Event<PointerEventData>| {
-                editable.process_event(EditableEvent::Release);
-                if matches!(*e, PointerEventData::Touch(_)) {
-                    touch.touch_end(editable.editor().peek().has_any_selection());
-                }
-            })
+            .on_key_up(super::text_editing::on_key_up(editable))
+            .on_global_pointer_up(super::text_editing::on_pointer_up(editable, touch))
             .child(
                 // The line's own box: the placeholder overlays it, cursor still
                 // at the start of the empty text.
@@ -276,25 +269,16 @@ impl Component for SearchField {
             );
 
         // Below the field: above it is the status bar.
-        let edit_menu = (is_focused && touch.is_menu_shown()).then(|| {
-            let has_selection = editable.editor().read().has_any_selection();
-            let composing = composing.clone();
-            let on_action = move |action: EditAction| {
-                finish_composition(&composing);
-                action.apply(editable);
-                // The keyboard edits its own copy of the text: re-sync it.
-                ime::sync(&text_now(), cursor_now());
-                // Select all keeps the menu up, to copy or cut next.
-                touch.show_menu(action == EditAction::SelectAll);
-            };
-            rect()
-                .position(Position::new_absolute().top(56.).left(0.))
-                .layer(Layer::Overlay)
-                .child(EditMenu::new(
-                    EditAction::available(has_selection, !secret),
-                    on_action,
-                ))
-        });
+        // The keyboard edits its own copy of the text: re-sync it.
+        let resync = move || ime::sync(&text_now(), cursor_now());
+        let edit_menu =
+            super::text_editing::edit_menu(editable, touch, &composing, is_focused, secret, resync)
+                .map(|menu| {
+                    rect()
+                        .position(Position::new_absolute().top(56.).left(0.))
+                        .layer(Layer::Overlay)
+                        .child(menu)
+                });
 
         rect()
             .horizontal()

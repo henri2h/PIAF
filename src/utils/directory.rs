@@ -78,8 +78,6 @@ pub fn parse_address(input: &str) -> Option<(OwnedRoomOrAliasId, Vec<OwnedServer
     None
 }
 
-/// The server's public rooms and spaces matching `term` (all of them with an
-/// empty one), without social profiles and groups (the Feed lists those).
 /// My homeserver's name ("example.org").
 pub fn my_server() -> Option<String> {
     CLIENT
@@ -135,25 +133,28 @@ fn remember_server(server: &str) {
         list.truncate(MAX_SERVERS);
         if let (Some(path), Ok(json)) = (servers_file(), serde_json::to_string(list)) {
             tokio::spawn(async move {
-                let _ = tokio::fs::write(path, json).await;
+                if let Err(e) = tokio::fs::write(path, json).await {
+                    tracing::warn!("could not save the directory servers: {e}");
+                }
             });
         }
     });
 }
 
-/// Forgets a recent server.
-pub fn forget_server(server: &str) {
-    with_servers(|list| {
-        list.retain(|s| s != server);
-        if let (Some(path), Ok(json)) = (servers_file(), serde_json::to_string(list)) {
-            let _ = std::fs::write(path, json);
-        }
-    });
+/// A room's name for the lists: its name, else its address, else its ID.
+fn display_name(name: Option<String>, alias: Option<&impl ToString>, id: &impl ToString) -> String {
+    name.or_else(|| alias.map(ToString::to_string))
+        .unwrap_or_else(|| id.to_string())
 }
 
-/// The public rooms of `server`'s directory (mine when `None`) matching
-/// `term`. Another server's is read through mine, over federation; its
-/// rooms are then joined through it.
+fn is_space(room_type: Option<matrix_sdk::ruma::room::RoomType>) -> bool {
+    room_type.is_some_and(|t| t == matrix_sdk::ruma::room::RoomType::Space)
+}
+
+/// The public rooms and spaces of `server`'s directory (mine when `None`)
+/// matching `term` (all of them with an empty one), without social profiles
+/// and groups (the Feed lists those) or notes. Another server's is read
+/// through mine, over federation; its rooms are then joined through it.
 pub async fn search(term: &str, server: Option<String>) -> Result<Vec<Listed>, String> {
     use matrix_sdk::ruma::api::client::directory::get_public_rooms_filtered;
     use matrix_sdk::ruma::directory::Filter;
@@ -194,19 +195,13 @@ pub async fn search(term: &str, server: Option<String>) -> Result<Vec<Listed>, S
             })
         })
         .map(|room| Listed {
-            name: room
-                .name
-                .clone()
-                .or_else(|| room.canonical_alias.as_ref().map(|a| a.to_string()))
-                .unwrap_or_else(|| room.room_id.to_string()),
+            name: display_name(room.name, room.canonical_alias.as_ref(), &room.room_id),
             room_id: room.room_id.to_string(),
             topic: room.topic,
             avatar: room.avatar_url,
             alias: room.canonical_alias.map(|a| a.to_string()),
             members: room.num_joined_members.into(),
-            is_space: room
-                .room_type
-                .is_some_and(|t| t == matrix_sdk::ruma::room::RoomType::Space),
+            is_space: is_space(room.room_type),
             knock: matches!(
                 room.join_rule,
                 JoinRuleKind::Knock | JoinRuleKind::KnockRestricted
@@ -229,18 +224,12 @@ pub async fn preview(
         .map_err(|_| "No room found at this address".to_string())?;
     Ok(Listed {
         room_id: preview.room_id.to_string(),
-        name: preview
-            .name
-            .clone()
-            .or_else(|| preview.canonical_alias.as_ref().map(|a| a.to_string()))
-            .unwrap_or_else(|| target.to_string()),
+        name: display_name(preview.name, preview.canonical_alias.as_ref(), &target),
         topic: preview.topic,
         avatar: preview.avatar_url,
         alias: preview.canonical_alias.map(|a| a.to_string()),
         members: preview.num_joined_members,
-        is_space: preview
-            .room_type
-            .is_some_and(|t| t == matrix_sdk::ruma::room::RoomType::Space),
+        is_space: is_space(preview.room_type),
         knock: matches!(
             preview.join_rule,
             Some(JoinRuleSummary::Knock | JoinRuleSummary::KnockRestricted(_))
@@ -328,19 +317,13 @@ pub async fn space_children(space_id: &str) -> Result<Vec<Listed>, String> {
                     .unwrap_or_default()
             });
             Listed {
-                name: room
-                    .name
-                    .clone()
-                    .or_else(|| room.canonical_alias.as_ref().map(|a| a.to_string()))
-                    .unwrap_or_else(|| room.room_id.to_string()),
+                name: display_name(room.name, room.canonical_alias.as_ref(), &room.room_id),
                 room_id: room.room_id.to_string(),
                 topic: room.topic,
                 avatar: room.avatar_url,
                 alias: room.canonical_alias.map(|a| a.to_string()),
                 members: room.num_joined_members.into(),
-                is_space: room
-                    .room_type
-                    .is_some_and(|t| t == matrix_sdk::ruma::room::RoomType::Space),
+                is_space: is_space(room.room_type),
                 knock: matches!(
                     room.join_rule,
                     JoinRuleSummary::Knock | JoinRuleSummary::KnockRestricted(_)

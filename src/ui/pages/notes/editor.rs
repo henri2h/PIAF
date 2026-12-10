@@ -20,6 +20,8 @@ use std::time::Duration;
 use freya::prelude::*;
 use freya::text_edit::*;
 
+use crate::ui::components::text_editing;
+
 use super::format_bar::{FormatBar, selection_of};
 use super::slash_menu::{self, COMMANDS, SlashMenu};
 use super::table_card::TableCard;
@@ -221,7 +223,11 @@ fn continue_block(editable: UseEditable, synced: &RefCell<String>, preedit: &Com
         ) else {
             return false;
         };
-        if base[..typed_at] != text[..typed_at] || base[typed_at..] != text[typed_at + 1..] {
+        // `get`: after a concurrent edit `typed_at` may fall inside one of
+        // the base's characters.
+        if base.get(..typed_at) != text.get(..typed_at)
+            || base.get(typed_at..) != text.get(typed_at + 1..)
+        {
             return false;
         }
         let mut typed_text = [0u8; 4];
@@ -482,34 +488,18 @@ impl Component for NoteEditor {
                 });
             }
         };
-        let on_key_up = move |e: Event<KeyboardEventData>| {
-            let mut editable = editable;
-            editable.process_event(EditableEvent::KeyUp { key: &e.key });
-        };
-        let on_global_pointer_up = move |e: Event<PointerEventData>| {
-            let mut editable = editable;
-            editable.process_event(EditableEvent::Release);
-            if matches!(*e, PointerEventData::Touch(_)) {
-                touch.touch_end(editable.editor().peek().has_any_selection());
-            }
-        };
+        let on_key_up = text_editing::on_key_up(editable);
+        let on_global_pointer_up = text_editing::on_pointer_up(editable, touch);
 
-        let edit_menu = (is_focused && touch.is_menu_shown()).then(|| {
-            let has_selection = editable.editor().read().has_any_selection();
-            let preedit = preedit.clone();
-            let on_action = move |action: EditAction| {
-                finish_composition(&preedit);
-                action.apply(editable);
-                touch.show_menu(action == EditAction::SelectAll);
-            };
-            rect()
-                .position(Position::new_absolute().top(8.).left(PAD))
-                .layer(1000)
-                .child(EditMenu::new(
-                    EditAction::available(has_selection, true),
-                    on_action,
-                ))
-        });
+        let edit_menu =
+            text_editing::edit_menu(editable, touch, &preedit, is_focused, false, || {}).map(
+                |menu| {
+                    rect()
+                        .position(Position::new_absolute().top(8.).left(PAD))
+                        .layer(1000)
+                        .child(menu)
+                },
+            );
 
         let _ = (presence_tick.read(), remote_tick.read(), tag_tick.read());
         let people = presence::cursors(note.room.room_id());
@@ -811,14 +801,16 @@ impl Component for NoteEditor {
                             .maybe_child(placeholder)
                             .children(lines),
                     ),
-            )
-            .maybe_child(edit_menu);
+            );
 
         rect()
             .vertical()
             .expanded()
             .content(Content::Flex)
             .child(text_area)
+            // Not inside the text area: its touch start would hide the menu
+            // before the action's press ends.
+            .maybe_child(edit_menu)
             .maybe_child(slash_menu)
             .child(format_bar)
             .maybe_child(table_sheet)

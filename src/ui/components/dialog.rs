@@ -132,32 +132,56 @@ impl Component for ConfirmBody {
             .vertical()
             .width(Size::fill())
             .spacing(24.)
-            .child(
-                label()
-                    .text(self.message.clone())
-                    .font_size(14.)
-                    .color(c.on_surface_variant),
-            )
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .main_align(Alignment::End)
-                    .spacing(8.)
-                    .child(dialog_button(
-                        "Cancel",
-                        None,
-                        c.primary,
-                        self.on_cancel.clone(),
-                    ))
-                    .child(dialog_button(
-                        self.confirm,
-                        Some(c.error),
-                        c.on_primary,
-                        self.on_confirm.clone(),
-                    )),
-            )
+            .child(dialog_text(self.message.clone(), c))
+            .child(dialog_actions(
+                self.on_cancel.clone(),
+                self.confirm,
+                c.error,
+                self.on_confirm.clone(),
+                c,
+            ))
     }
+}
+
+/// A dialog's or sheet's message, above its fields and actions.
+pub fn dialog_text(text: impl Into<String>, c: crate::utils::const_values::AppColors) -> Label {
+    label()
+        .width(Size::fill())
+        .text(text.into())
+        .font_size(14.)
+        .color(c.on_surface_variant)
+}
+
+/// An error under a form's fields.
+pub fn dialog_error(text: impl Into<String>, c: crate::utils::const_values::AppColors) -> Label {
+    label()
+        .width(Size::fill())
+        .text(text.into())
+        .font_size(13.)
+        .color(c.error)
+}
+
+/// A dialog's or sheet's actions, at its end: Cancel, then `action` filled
+/// with `background` (the primary colour, or the error one when destructive).
+pub fn dialog_actions(
+    on_cancel: EventHandler<()>,
+    action: &'static str,
+    background: (u8, u8, u8),
+    on_action: EventHandler<()>,
+    c: crate::utils::const_values::AppColors,
+) -> Rect {
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .main_align(Alignment::End)
+        .spacing(8.)
+        .child(dialog_button("Cancel", None, c.primary, on_cancel))
+        .child(dialog_button(
+            action,
+            Some(background),
+            c.on_primary,
+            on_action,
+        ))
 }
 
 /// Dialog action: a text button, or filled with `background`.

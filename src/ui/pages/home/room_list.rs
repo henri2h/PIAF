@@ -412,9 +412,7 @@ fn list_command(
         KeyCommand::ToggleFavourite => run(id, RoomAction::Favourite(!room.is_favourite)),
         KeyCommand::ToggleRead if room.is_unread() => run(id, RoomAction::MarkRead),
         KeyCommand::ToggleRead => run(id, RoomAction::MarkUnread),
-        KeyCommand::Archive => {
-            tokio::spawn(async move { crate::utils::room_mailbox::archive_room(&id).await });
-        }
+        KeyCommand::Archive => crate::utils::room_mailbox::spawn_archive(id),
         _ => {}
     }
 }

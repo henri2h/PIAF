@@ -1,6 +1,6 @@
 use freya::prelude::*;
 
-use crate::ui::components::{Dialog, TextBox, dialog_button};
+use crate::ui::components::{Dialog, TextBox, dialog_actions, dialog_error, dialog_text};
 use crate::ui::pages::settings::security::password_dialog::secret_field;
 use crate::utils::account::{self, PendingEmail};
 use crate::utils::recovery::Failure;
@@ -108,39 +108,15 @@ impl Component for AddEmailDialog {
 
         Dialog::new(move |_| on_close.call(()))
             .title("Add email address")
-            .child(
-                label()
-                    .width(Size::fill())
-                    .text(message)
-                    .font_size(14.)
-                    .color(c.on_surface_variant),
-            )
+            .child(dialog_text(message, c))
             .maybe_child(field)
-            .maybe_child(error.read().clone().map(|e| {
-                label()
-                    .width(Size::fill())
-                    .text(e)
-                    .font_size(13.)
-                    .color(c.error)
-            }))
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .main_align(Alignment::End)
-                    .spacing(8.)
-                    .child(dialog_button(
-                        "Cancel",
-                        None,
-                        c.primary,
-                        self.on_close.clone(),
-                    ))
-                    .child(dialog_button(
-                        action,
-                        Some(c.primary),
-                        c.on_primary,
-                        EventHandler::new(move |_| n2()),
-                    )),
-            )
+            .maybe_child(error.read().clone().map(|e| dialog_error(e, c)))
+            .child(dialog_actions(
+                self.on_close.clone(),
+                action,
+                c.primary,
+                EventHandler::new(move |_| n2()),
+                c,
+            ))
     }
 }

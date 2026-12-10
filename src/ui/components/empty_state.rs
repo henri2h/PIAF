@@ -54,3 +54,13 @@ pub fn loading_state(caption: Option<&str>, c: AppColors) -> Rect {
                 .color(c.on_surface_muted)
         }))
 }
+
+/// A small spinner in a row of its own, over a list's area while the list
+/// loads (search results).
+pub fn inline_loader() -> Rect {
+    rect()
+        .width(Size::fill())
+        .height(Size::px(80.))
+        .center()
+        .child(CircularLoader::new().size(28.))
+}

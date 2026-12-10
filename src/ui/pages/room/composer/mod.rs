@@ -19,12 +19,14 @@ use std::time::Duration;
 
 use freya::prelude::*;
 use freya::text_edit::*;
+
+use crate::ui::components::text_editing;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ui::components::{EmojiPicker, IconButton, slot, use_fade, use_fading};
 use crate::utils::drafts;
 use crate::utils::haptics::{self, Haptic};
-use crate::utils::ime_edit::{Composing, finish_composition};
+use crate::utils::ime_edit::Composing;
 use crate::utils::media::AttachSource;
 use crate::utils::use_app_colors;
 
@@ -200,17 +202,8 @@ impl Component for ComposeBar {
             send: do_send.clone(),
         }
         .on_key_down();
-        let on_key_up = move |e: Event<KeyboardEventData>| {
-            let mut editable = editable;
-            editable.process_event(EditableEvent::KeyUp { key: &e.key });
-        };
-        let on_global_pointer_up = move |e: Event<PointerEventData>| {
-            let mut editable = editable;
-            editable.process_event(EditableEvent::Release);
-            if matches!(*e, PointerEventData::Touch(_)) {
-                touch.touch_end(editable.editor().peek().has_any_selection());
-            }
-        };
+        let on_key_up = text_editing::on_key_up(editable);
+        let on_global_pointer_up = text_editing::on_pointer_up(editable, touch);
         let on_cancel = move |_| {
             if editing.peek().is_some() {
                 editing.set(None);
@@ -237,24 +230,16 @@ impl Component for ComposeBar {
         ime::use_composer_ime(editable, focus, preedit.clone());
         let is_focused = focus().is_focused();
 
-        let edit_menu = (is_focused && touch.is_menu_shown()).then(|| {
-            let has_selection = editable.editor().read().has_any_selection();
-            let preedit = preedit.clone();
-            let on_action = move |action: EditAction| {
-                finish_composition(&preedit);
-                action.apply(editable);
-                // Select all keeps the menu up, to copy or cut next.
-                touch.show_menu(action == EditAction::SelectAll);
-            };
-            rect()
-                .position(Position::new_absolute().top(-44.).left(48.))
-                // Above the timeline rows (layers grow per nesting level).
-                .layer(1000)
-                .child(EditMenu::new(
-                    EditAction::available(has_selection, true),
-                    on_action,
-                ))
-        });
+        let edit_menu =
+            text_editing::edit_menu(editable, touch, &preedit, is_focused, false, || {}).map(
+                |menu| {
+                    rect()
+                        .position(Position::new_absolute().top(-44.).left(48.))
+                        // Above the timeline rows (layers grow per nesting level).
+                        .layer(1000)
+                        .child(menu)
+                },
+            );
 
         // Send (or confirm an edit) once there is something to send, else
         // the mic (Android).

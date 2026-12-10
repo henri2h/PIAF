@@ -2,7 +2,7 @@ use freya::prelude::*;
 
 use super::switch_row::SwitchRow;
 use crate::app::theme::ThemeChoice;
-use crate::ui::components::{Chip, TopAppBar};
+use crate::ui::components::Chip;
 use crate::utils::use_app_colors;
 
 #[derive(PartialEq)]
@@ -13,27 +13,24 @@ impl Component for SettingsAppearance {
         let c = use_app_colors();
         let theme = use_theme();
         let current = ThemeChoice::of(&theme.read());
+        let swipe = super::swipe_settings::use_swipe_settings();
+        // Touch only: desktop rows show hover buttons instead.
+        let touch = cfg!(target_os = "android");
 
-        rect()
-            .expanded()
+        let content = rect()
             .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Appearance"))
-            .child(
-                rect()
-                    .vertical()
-                    .width(Size::fill())
-                    .padding(Gaps::new(8., 0., 8., 0.))
-                    .child(super::section_label("Theme", c))
-                    .child(theme_selector(current, theme))
-                    .child(super::section_label("Messages", c))
-                    .child(SwitchRow::new(
-                        "Show link previews",
-                        crate::utils::url_preview::enabled(),
-                        crate::utils::url_preview::set_enabled,
-                    )),
-            )
+            .width(Size::fill())
+            .padding(Gaps::new(8., 0., 8., 0.))
+            .child(super::section_label("Theme", c))
+            .child(theme_selector(current, theme))
+            .child(super::section_label("Messages", c))
+            .child(SwitchRow::new(
+                "Show link previews",
+                crate::utils::url_preview::enabled(),
+                crate::utils::url_preview::set_enabled,
+            ))
+            .maybe_child(touch.then(|| swipe.rows(c)));
+        super::page("Appearance", content, c).maybe_child(swipe.sheet(c))
     }
 }
 

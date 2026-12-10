@@ -130,7 +130,12 @@ pub fn delivered() -> watch::Receiver<u64> {
 
 /// The text shared to `room_id`, once.
 pub fn take_text(room_id: &str) -> Option<String> {
-    FOR_ROOM.lock().unwrap().get_mut(room_id)?.text.take()
+    let mut rooms = FOR_ROOM.lock().unwrap();
+    let text = rooms.get_mut(room_id)?.text.take();
+    if rooms.get(room_id).is_some_and(Shared::is_empty) {
+        rooms.remove(room_id);
+    }
+    text
 }
 
 /// The next file shared to `room_id`, once.

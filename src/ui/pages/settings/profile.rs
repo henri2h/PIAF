@@ -3,7 +3,6 @@ use freya::prelude::*;
 use crate::utils::avatars::AvatarSource;
 
 use crate::ui::components::Avatar;
-use crate::ui::components::TopAppBar;
 use crate::utils::matrix::CLIENT;
 use crate::utils::{on_tokio, use_app_colors};
 
@@ -53,182 +52,160 @@ impl Component for SettingsProfile {
 
         let user_id = crate::utils::matrix::my_user_id().unwrap_or_default();
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Profile"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(
-                        rect()
-                            .vertical()
-                            .width(Size::fill())
-                            .padding(Gaps::new_all(24.))
-                            .spacing(28.)
-                            .child(
-                                rect()
-                                    .vertical()
-                                    .cross_align(Alignment::Center)
-                                    .spacing(12.)
-                                    .width(Size::fill())
-                                    .child(Avatar {
-                                        size: 88.,
-                                        source: Some(
-                                            avatar_bytes
-                                                .clone()
-                                                .map(|b| AvatarSource::Bytes(b.into()))
-                                                .unwrap_or(AvatarSource::Me),
-                                        ),
-                                        name: current_name.clone(),
-                                        color: c.primary,
-                                    })
-                                    .child({
-                                        #[cfg(not(target_os = "android"))]
-                                        let btn = Button::new()
-                                            .on_press(move |_| {
-                                                if is_uploading {
-                                                    return;
+        super::page(
+            "Profile",
+            rect()
+                .vertical()
+                .width(Size::fill())
+                .padding(Gaps::new_all(24.))
+                .spacing(28.)
+                .child(
+                    rect()
+                        .vertical()
+                        .cross_align(Alignment::Center)
+                        .spacing(12.)
+                        .width(Size::fill())
+                        .child(Avatar {
+                            size: 88.,
+                            source: Some(
+                                avatar_bytes
+                                    .clone()
+                                    .map(|b| AvatarSource::Bytes(b.into()))
+                                    .unwrap_or(AvatarSource::Me),
+                            ),
+                            name: current_name.clone(),
+                            color: c.primary,
+                        })
+                        .child({
+                            #[cfg(not(target_os = "android"))]
+                            let btn = Button::new()
+                                .on_press(move |_| {
+                                    if is_uploading {
+                                        return;
+                                    }
+                                    let mut avatar = avatar;
+                                    let mut uploading_avatar = uploading_avatar;
+                                    let mut status = status;
+                                    *uploading_avatar.write() = true;
+                                    spawn(async move {
+                                        let result = on_tokio(pick_and_upload_avatar())
+                                            .await
+                                            .unwrap_or_else(|| Err(anyhow::anyhow!("cancelled")))
+                                            .map(|data| {
+                                                if let Some(data) = data {
+                                                    avatar.set(Some(data));
                                                 }
-                                                let mut avatar = avatar;
-                                                let mut uploading_avatar = uploading_avatar;
-                                                let mut status = status;
-                                                *uploading_avatar.write() = true;
-                                                spawn(async move {
-                                                    let result = on_tokio(pick_and_upload_avatar())
+                                            });
+                                        *uploading_avatar.write() = false;
+                                        *status.write() = Some(match result {
+                                            Ok(()) => "Avatar updated.".into(),
+                                            Err(e) => format!("Error: {e}"),
+                                        });
+                                    });
+                                })
+                                .child(super::button_label(
+                                    freya_icons::lucide::image(),
+                                    if is_uploading {
+                                        "Uploading…"
+                                    } else {
+                                        "Change avatar"
+                                    },
+                                    c,
+                                ));
+                            #[cfg(target_os = "android")]
+                            let btn = rect();
+                            btn
+                        }),
+                )
+                .child(
+                    rect()
+                        .vertical()
+                        .spacing(8.)
+                        .width(Size::fill())
+                        .child(
+                            label()
+                                .text("Display name")
+                                .font_size(13.)
+                                .color(c.on_surface_muted),
+                        )
+                        .child(
+                            rect()
+                                .horizontal()
+                                .content(Content::Flex)
+                                .width(Size::fill())
+                                .spacing(8.)
+                                .child(
+                                    rect()
+                                        .width(Size::flex(1.0))
+                                        .corner_radius(8.)
+                                        .background(c.surface_container)
+                                        .padding(Gaps::new(0., 4., 0., 12.))
+                                        .child(Input::new(name_input).flat().width(Size::fill())),
+                                )
+                                .child(
+                                    Button::new()
+                                        .on_press(move |_| {
+                                            if is_saving {
+                                                return;
+                                            }
+                                            let new_name = name_input.read().clone();
+                                            let mut saving_name = saving_name;
+                                            let mut display_name = display_name;
+                                            let mut status = status;
+                                            *saving_name.write() = true;
+                                            spawn(async move {
+                                                let result =
+                                                    on_tokio(save_display_name(new_name.clone()))
                                                         .await
                                                         .unwrap_or_else(|| {
                                                             Err(anyhow::anyhow!("cancelled"))
-                                                        })
-                                                        .map(|data| {
-                                                            if let Some(data) = data {
-                                                                avatar.set(Some(data));
-                                                            }
                                                         });
-                                                    *uploading_avatar.write() = false;
-                                                    *status.write() = Some(match result {
-                                                        Ok(()) => "Avatar updated.".into(),
-                                                        Err(e) => format!("Error: {e}"),
-                                                    });
-                                                });
-                                            })
-                                            .child(super::button_label(
-                                                freya_icons::lucide::image(),
-                                                if is_uploading {
-                                                    "Uploading…"
-                                                } else {
-                                                    "Change avatar"
-                                                },
-                                                c,
-                                            ));
-                                        #[cfg(target_os = "android")]
-                                        let btn = rect();
-                                        btn
-                                    }),
-                            )
-                            .child(
-                                rect()
-                                    .vertical()
-                                    .spacing(8.)
-                                    .width(Size::fill())
-                                    .child(
-                                        label()
-                                            .text("Display name")
-                                            .font_size(13.)
-                                            .color(c.on_surface_muted),
-                                    )
-                                    .child(
-                                        rect()
-                                            .horizontal()
-                                            .content(Content::Flex)
-                                            .width(Size::fill())
-                                            .spacing(8.)
-                                            .child(
-                                                rect()
-                                                    .width(Size::flex(1.0))
-                                                    .corner_radius(8.)
-                                                    .background(c.surface_container)
-                                                    .padding(Gaps::new(0., 4., 0., 12.))
-                                                    .child(
-                                                        Input::new(name_input)
-                                                            .flat()
-                                                            .width(Size::fill()),
-                                                    ),
-                                            )
-                                            .child(
-                                                Button::new()
-                                                    .on_press(move |_| {
-                                                        if is_saving {
-                                                            return;
-                                                        }
-                                                        let new_name = name_input.read().clone();
-                                                        let mut saving_name = saving_name;
-                                                        let mut display_name = display_name;
-                                                        let mut status = status;
-                                                        *saving_name.write() = true;
-                                                        spawn(async move {
-                                                            let result = on_tokio(
-                                                                save_display_name(new_name.clone()),
-                                                            )
-                                                            .await
-                                                            .unwrap_or_else(|| {
-                                                                Err(anyhow::anyhow!("cancelled"))
-                                                            });
-                                                            *saving_name.write() = false;
-                                                            match result {
-                                                                Ok(()) => {
-                                                                    *display_name.write() =
-                                                                        new_name;
-                                                                    *status.write() = Some(
-                                                                        "Name updated.".into(),
-                                                                    );
-                                                                }
-                                                                Err(e) => {
-                                                                    *status.write() =
-                                                                        Some(format!("Error: {e}"));
-                                                                }
-                                                            }
-                                                        });
-                                                    })
-                                                    .child(super::button_label(
-                                                        freya_icons::lucide::save(),
-                                                        if is_saving {
-                                                            "Saving…"
-                                                        } else {
-                                                            "Save"
-                                                        },
-                                                        c,
-                                                    )),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                rect()
-                                    .vertical()
-                                    .spacing(4.)
-                                    .width(Size::fill())
-                                    .child(
-                                        label()
-                                            .text("User ID")
-                                            .font_size(13.)
-                                            .color(c.on_surface_muted),
-                                    )
-                                    .child(label().text(user_id).color(c.reaction_default_text)),
-                            )
-                            .child(if let Some(msg) = status_msg {
-                                label()
-                                    .text(msg)
-                                    .font_size(13.)
-                                    .color(c.status_online)
-                                    .into_element()
-                            } else {
-                                rect().into_element()
-                            }),
-                    ),
-            )
+                                                *saving_name.write() = false;
+                                                match result {
+                                                    Ok(()) => {
+                                                        *display_name.write() = new_name;
+                                                        *status.write() =
+                                                            Some("Name updated.".into());
+                                                    }
+                                                    Err(e) => {
+                                                        *status.write() =
+                                                            Some(format!("Error: {e}"));
+                                                    }
+                                                }
+                                            });
+                                        })
+                                        .child(super::button_label(
+                                            freya_icons::lucide::save(),
+                                            if is_saving { "Saving…" } else { "Save" },
+                                            c,
+                                        )),
+                                ),
+                        ),
+                )
+                .child(
+                    rect()
+                        .vertical()
+                        .spacing(4.)
+                        .width(Size::fill())
+                        .child(
+                            label()
+                                .text("User ID")
+                                .font_size(13.)
+                                .color(c.on_surface_muted),
+                        )
+                        .child(label().text(user_id).color(c.reaction_default_text)),
+                )
+                .child(if let Some(msg) = status_msg {
+                    label()
+                        .text(msg)
+                        .font_size(13.)
+                        .color(c.status_online)
+                        .into_element()
+                } else {
+                    rect().into_element()
+                }),
+            c,
+        )
     }
 }
 

@@ -5,12 +5,9 @@
 use freya::prelude::*;
 
 use crate::app::navigation::{Back, navigate_to_room, use_back_handler};
-use crate::ui::components::{ListItem, SearchBox, adaptive_sheet, room_avatar_of};
-use crate::ui::pages::home::search::find_match;
+use crate::ui::components::{adaptive_sheet, room_picker};
 use crate::utils::{room_list, share_intent, use_app_colors, use_watch};
 
-/// Rows shown at most (the list isn't virtual; the search narrows it).
-const MAX_ROOMS: usize = 60;
 const LIST_HEIGHT: f32 = 420.;
 
 /// Mounted by the Android layout; `ready`: past the welcome / login pages.
@@ -44,28 +41,17 @@ impl Component for ShareTarget {
             return rect().into_element();
         };
 
-        let q = query.read().trim().to_string();
-        // The room list's order: sections, then recency.
-        let snapshot = rooms.read().rooms.clone();
-        let shown: Vec<(String, String)> = snapshot
-            .iter()
-            .filter(|s| !s.is_invite && (q.is_empty() || find_match(&s.name, &q).is_some()))
-            .take(MAX_ROOMS)
-            .map(|s| (s.room_id.clone(), s.name.clone()))
-            .collect();
-
-        let rows = shown.into_iter().map(move |(room_id, name)| {
-            let avatar = room_avatar_of(&room_id, &name, 40., c.surface_container);
-            rect()
-                .key(&room_id)
-                .width(Size::fill())
-                .child(ListItem::new(name).leading(avatar).on_press(move |_| {
-                    query.set(String::new());
-                    share_intent::deliver_to(&room_id);
-                    navigate_to_room(room_id.clone());
-                }))
-                .into_element()
-        });
+        let [search, list] = room_picker(
+            &rooms.read().rooms,
+            query,
+            LIST_HEIGHT,
+            move |room_id, _| {
+                query.set(String::new());
+                share_intent::deliver_to(&room_id);
+                navigate_to_room(room_id);
+            },
+            c,
+        );
         let what = label()
             .text(summary)
             .font_size(14.)
@@ -76,18 +62,6 @@ impl Component for ShareTarget {
             .width(Size::fill())
             .padding(Gaps::new(0., 20., 12., 20.))
             .child(what);
-        let search = rect()
-            .width(Size::fill())
-            .padding(Gaps::new(0., 16., 8., 16.))
-            .child(SearchBox {
-                value: query,
-                placeholder: "Search rooms…",
-                auto_focus: false,
-            });
-        let list = ScrollView::new()
-            .width(Size::fill())
-            .height(Size::px(LIST_HEIGHT))
-            .children(rows);
 
         adaptive_sheet(
             c,
@@ -96,11 +70,7 @@ impl Component for ShareTarget {
                 query.set(String::new());
                 share_intent::cancel();
             },
-            [
-                what.into_element(),
-                search.into_element(),
-                list.into_element(),
-            ],
+            [what.into_element(), search, list],
         )
     }
 }

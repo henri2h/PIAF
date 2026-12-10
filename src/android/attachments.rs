@@ -8,7 +8,7 @@ use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JString, JValue};
 
 use crate::utils::media::{AttachSource, PickedFile};
-use crate::utils::push::{JAVA_VM, find_app_class};
+use crate::utils::push::with_app_class;
 
 /// The pick in progress: answered (or dropped by a newer pick) once.
 static PENDING: Mutex<Option<oneshot::Sender<Option<PickedFile>>>> = Mutex::new(None);
@@ -35,14 +35,10 @@ pub async fn pick(source: AttachSource) -> Option<PickedFile> {
         AttachSource::Camera => 1,
         AttachSource::File => 2,
     };
-    let result = (|| -> jni::errors::Result<()> {
-        let vm = JAVA_VM.get().ok_or(jni::errors::Error::NullPtr("JavaVM"))?;
-        let mut env = vm.attach_current_thread()?;
-        let class = find_app_class(&mut env, "dev/piaf/app/AttachmentPicker")
-            .ok_or(jni::errors::Error::NullPtr("AttachmentPicker"))?;
-        env.call_static_method(&class, "pick", "(I)V", &[JValue::Int(kind)])?;
+    let result = with_app_class("dev/piaf/app/AttachmentPicker", |env, class| {
+        env.call_static_method(class, "pick", "(I)V", &[JValue::Int(kind)])?;
         Ok(())
-    })();
+    });
     if let Err(e) = result {
         tracing::warn!("AttachmentPicker.pick failed: {e}");
         answer(None);
@@ -58,17 +54,25 @@ pub extern "C" fn Java_dev_piaf_app_AttachmentPicker_nativePicked(
     mime: JString,
     bytes: JByteArray,
 ) {
-    let file = (|| {
-        let name: String = env.get_string(&name).ok()?.into();
-        let mime: String = env.get_string(&mime).ok()?.into();
-        let bytes = env.convert_byte_array(&bytes).ok()?;
-        Some(PickedFile {
-            file_name: name,
-            mime: mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
-            bytes,
-        })
-    })();
-    answer(file);
+    answer(read_file(&mut env, &name, &mime, &bytes));
+}
+
+/// A file handed over from Kotlin: its name, MIME type and bytes (an unknown
+/// type as `application/octet-stream`). `None` if a value can't be read.
+pub(super) fn read_file(
+    env: &mut JNIEnv,
+    name: &JString,
+    mime: &JString,
+    bytes: &JByteArray,
+) -> Option<PickedFile> {
+    let name: String = env.get_string(name).ok()?.into();
+    let mime: String = env.get_string(mime).ok()?.into();
+    let bytes = env.convert_byte_array(bytes).ok()?;
+    Some(PickedFile {
+        file_name: name,
+        mime: mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
+        bytes,
+    })
 }
 
 #[unsafe(no_mangle)]

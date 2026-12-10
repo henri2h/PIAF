@@ -93,13 +93,11 @@ pub(super) struct PressGuard {
 
 impl PressGuard {
     pub fn allows(&self) -> bool {
-        if self.selecting {
-            return false;
-        }
         #[cfg(target_os = "android")]
-        return self.gesture.is_none_or(|g| g.allows_press());
+        let gesture_allows = self.gesture.is_none_or(|g| g.allows_press());
         #[cfg(not(target_os = "android"))]
-        true
+        let gesture_allows = true;
+        !self.selecting && gesture_allows
     }
 }
 
@@ -226,11 +224,9 @@ impl Component for MessageRow {
                         .and_then(|m| reply_target(event, m))
                         .map(|reply_to| move || ui.reply(reply_to.clone()));
                     let event_id = event.event_id().map(|id| id.to_string());
-                    let on_select = selecting.then(|| {
-                        move || {
-                            if let Some(event_id) = &event_id {
-                                ui.toggle_selected(event_id);
-                            }
+                    let on_select = selecting.then_some(move || {
+                        if let Some(event_id) = &event_id {
+                            ui.toggle_selected(event_id);
                         }
                     });
                     rect().vertical().width(Size::fill()).child(

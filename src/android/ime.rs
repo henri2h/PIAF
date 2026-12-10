@@ -12,7 +12,7 @@ use jni::sys::jint;
 use tokio::sync::watch;
 
 use crate::utils::ime::{ImeEvent, ImeKind};
-use crate::utils::push::{JAVA_VM, find_app_class};
+use crate::utils::push::with_app_class;
 
 static QUEUE: Mutex<VecDeque<ImeEvent>> = Mutex::new(VecDeque::new());
 /// Bumped for each queued event: the composer drains the queue on change.
@@ -116,16 +116,12 @@ enum BridgeArgs<'a> {
 
 /// Calls `ImeBridge.<method>`; logged on failure.
 fn call_bridge(method: &str, args: BridgeArgs) {
-    let result = (|| -> jni::errors::Result<()> {
-        let vm = JAVA_VM.get().ok_or(jni::errors::Error::NullPtr("JavaVM"))?;
-        let mut env = vm.attach_current_thread()?;
-        let class = find_app_class(&mut env, "dev/piaf/app/ImeBridge")
-            .ok_or(jni::errors::Error::NullPtr("ImeBridge"))?;
+    let result = with_app_class("dev/piaf/app/ImeBridge", |env, class| {
         match args {
             BridgeArgs::Text(text, cursor) => {
                 let text = env.new_string(text)?;
                 env.call_static_method(
-                    &class,
+                    class,
                     method,
                     "(Ljava/lang/String;I)V",
                     &[JValue::Object(&text), JValue::Int(cursor as jint)],
@@ -134,7 +130,7 @@ fn call_bridge(method: &str, args: BridgeArgs) {
             BridgeArgs::Show(text, cursor, kind) => {
                 let text = env.new_string(text)?;
                 env.call_static_method(
-                    &class,
+                    class,
                     method,
                     "(Ljava/lang/String;II)V",
                     &[
@@ -145,11 +141,11 @@ fn call_bridge(method: &str, args: BridgeArgs) {
                 )?;
             }
             BridgeArgs::None => {
-                env.call_static_method(&class, method, "()V", &[])?;
+                env.call_static_method(class, method, "()V", &[])?;
             }
         }
         Ok(())
-    })();
+    });
     if let Err(e) = result {
         tracing::warn!(target: "piaf::composer", "ImeBridge.{method} failed: {e}");
     }

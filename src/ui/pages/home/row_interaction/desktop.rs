@@ -49,7 +49,7 @@ impl RowInteraction {
     pub fn attach(
         self,
         outer: Rect,
-        room_id: String,
+        summary: &crate::utils::room_list::RoomSummary,
         c: AppColors,
         highlighted: Element,
         on_menu: super::OnMenu,
@@ -57,7 +57,7 @@ impl RowInteraction {
         let mut hovered = self.hovered;
         let opacity = self.actions_opacity;
         let hover_actions =
-            (opacity > 0.).then(|| hover_action_buttons(c, &room_id).opacity(opacity));
+            (opacity > 0.).then(|| hover_action_buttons(c, &summary.room_id).opacity(opacity));
         outer
             .padding(super::card_inset())
             .on_secondary_down(move |_| on_menu(true))
@@ -95,23 +95,13 @@ fn hover_action_buttons(c: AppColors, room_id: &str) -> Rect {
             c,
             "Recontact",
             freya_icons::lucide::user_check(),
-            move || {
-                let room_id = room_id_recontact.clone();
-                tokio::spawn(async move {
-                    crate::utils::room_mailbox::toggle_recontact(&room_id).await;
-                });
-            },
+            move || crate::utils::room_mailbox::spawn_toggle_recontact(room_id_recontact.clone()),
         ))
         .child(action_button(
             c,
             "Archive",
             freya_icons::lucide::archive(),
-            move || {
-                let room_id = room_id_archive.clone();
-                tokio::spawn(async move {
-                    crate::utils::room_mailbox::archive_room(&room_id).await;
-                });
-            },
+            move || crate::utils::room_mailbox::spawn_archive(room_id_archive.clone()),
         ))
 }
 

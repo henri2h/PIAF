@@ -1,7 +1,7 @@
 use freya::prelude::*;
 use freya_icons::lucide;
 
-use crate::ui::components::{ListItem, TopAppBar, confirm_dialog};
+use crate::ui::components::{ListItem, confirm_dialog};
 use crate::utils::account::{self, ThreePid};
 use crate::utils::recovery::Failure;
 use crate::utils::{on_tokio, use_app_colors};
@@ -158,7 +158,6 @@ impl Component for SettingsAccount {
             }
             .into_element(),
             Open::Remove(t) => {
-                let remove = remove;
                 confirm_dialog(
                     "Remove this address?",
                     format!(
@@ -180,18 +179,6 @@ impl Component for SettingsAccount {
             .into_element(),
         });
 
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::Flex)
-            .background(c.surface)
-            .child(TopAppBar::new("Account"))
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::flex(1.0))
-                    .child(content),
-            )
-            .maybe_child(dialog)
+        super::page("Account", content, c).maybe_child(dialog)
     }
 }
