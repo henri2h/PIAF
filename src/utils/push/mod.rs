@@ -31,6 +31,7 @@ use tokio::fs;
 const APP_ID: &str = "app.piaf.android";
 const ENDPOINT_FILENAME: &str = "push_endpoint";
 const GATEWAY_FILENAME: &str = "push_gateway";
+const REGISTERED_FILENAME: &str = "push_registered";
 const DEFAULT_GATEWAY: &str = "https://matrix.gateway.unifiedpush.org/_matrix/push/v1/notify";
 
 fn endpoint_file(dir: &Path) -> std::path::PathBuf {
@@ -87,15 +88,60 @@ pub async fn register_pusher_if_stored(client: &Client, dir: &Path) {
     }
 }
 
-/// Register (or update) an HTTP pusher for the given UP endpoint URL. `dir`:
-/// the account's directory (its gateway).
+/// The last registration sent for an account (`dir`): when (ms) and what.
+fn registered_file(dir: &Path) -> std::path::PathBuf {
+    dir.join(REGISTERED_FILENAME)
+}
+
+/// A registration this old is sent again: the server may have dropped it.
+const REGISTRATION_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// One registration at a time: a start asks from several places (the
+/// distributor's endpoint, the stored one), each a `set_pusher` + `get_pushers`
+/// round trip competing with the first sync.
+static REGISTERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn registration(gateway: &str, endpoint: &str) -> String {
+    format!("{gateway}\n{endpoint}")
+}
+
+/// Whether this endpoint, with the account's gateway, was registered in the
+/// last [`REGISTRATION_TTL_MS`]. An account directory holds one session (a
+/// sign-in makes a new one), so one device.
+pub async fn is_registered(dir: &Path, endpoint: &str) -> bool {
+    let Ok(saved) = fs::read_to_string(registered_file(dir)).await else {
+        return false;
+    };
+    let Some((at, saved)) = saved.split_once('\n') else {
+        return false;
+    };
+    let fresh = at
+        .parse::<u64>()
+        .is_ok_and(|at| crate::utils::now_ms().saturating_sub(at) < REGISTRATION_TTL_MS);
+    fresh && saved == registration(&resolve_gateway(dir).await, endpoint)
+}
+
+/// Register (or update) an HTTP pusher for the given UP endpoint URL, unless
+/// it was registered lately ([`is_registered`]). `dir`: the account's
+/// directory (its gateway).
+pub async fn register_pusher(client: &Client, dir: &Path, endpoint: &str) {
+    let _one = REGISTERING.lock().await;
+    if is_registered(dir, endpoint).await {
+        tracing::info!("UP pusher already registered");
+        return;
+    }
+    send_pusher(client, dir, endpoint).await;
+}
+
+/// Sends the pusher for `endpoint`, even if it was registered lately.
 ///
 /// The pushkey is the UP endpoint URL itself so the push gateway can route
 /// the notification back to the correct UP subscriber. Each account has its
 /// own UnifiedPush instance, so its own endpoint.
-pub async fn register_pusher(client: &Client, dir: &Path, endpoint: &str) {
+async fn send_pusher(client: &Client, dir: &Path, endpoint: &str) {
     let gw = resolve_gateway(dir).await;
     tracing::info!("Registering UP pusher: gateway={gw}");
+    let sent = registration(&gw, endpoint);
 
     let mut http_data = HttpPusherData::new(gw);
     http_data.format = Some(PushFormat::EventIdOnly);
@@ -121,6 +167,8 @@ pub async fn register_pusher(client: &Client, dir: &Path, endpoint: &str) {
             return;
         }
     }
+    let record = format!("{}\n{sent}", crate::utils::now_ms());
+    let _ = fs::write(registered_file(dir), record).await;
     delete_stale_pushers(client, endpoint).await;
 }
 
@@ -160,6 +208,7 @@ pub async fn unregister_pusher(client: &Client, dir: &Path) {
     }
 
     let _ = fs::remove_file(endpoint_file(dir)).await;
+    let _ = fs::remove_file(registered_file(dir)).await;
 }
 
 /// Persist the endpoint URL to disk so it survives app restarts.
@@ -170,6 +219,7 @@ pub async fn persist_endpoint(dir: &Path, endpoint: &str) {
 /// Delete the persisted endpoint file.
 pub async fn clear_endpoint(dir: &Path) {
     let _ = fs::remove_file(endpoint_file(dir)).await;
+    let _ = fs::remove_file(registered_file(dir)).await;
 }
 
 /// The active account's directory: its endpoint and gateway.
@@ -211,7 +261,8 @@ pub async fn reregister(client: &Client) -> Result<String, String> {
     else {
         return Err("No UP endpoint stored — open the app after installing a distributor".into());
     };
-    register_pusher(client, &dir, &endpoint).await;
+    let _one = REGISTERING.lock().await;
+    send_pusher(client, &dir, &endpoint).await;
     Ok(endpoint)
 }
 

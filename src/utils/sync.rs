@@ -163,6 +163,7 @@ pub fn start(client: Client) {
         return;
     };
     tokio::spawn(watch_state(service.clone()));
+    tokio::spawn(after_first_response(service.room_list_service()));
     tokio::spawn(crate::utils::device_name::rename_legacy(client.clone()));
     tokio::spawn(watch_room_info(client.clone()));
     crate::utils::spaces::start(client.clone());
@@ -182,21 +183,37 @@ pub async fn stop() {
     }
 }
 
+/// Once the server answered the first time (the room list leaves `Init` only
+/// after a processed response; `sync_service::State::Running` comes as soon as
+/// the service starts): registers for push, off the startup path (its requests
+/// and the distributor's answer, handled on the main thread, competed with the
+/// first sync and the first frame).
+async fn after_first_response(rooms: Arc<RoomListService>) {
+    use matrix_sdk_ui::room_list_service::State as Rooms;
+    let answered =
+        |state: &Rooms| matches!(state, Rooms::SettingUp | Rooms::Recovering | Rooms::Running);
+    let mut states = rooms.state();
+    // `next` only yields changes: the first answer may already be in.
+    let mut state = Some(states.get());
+    while let Some(current) = state {
+        if answered(&current) {
+            crate::logging::boot("first sync response");
+            #[cfg(target_os = "android")]
+            register_pusher().await;
+            return;
+        }
+        state = states.next().await;
+    }
+}
+
 /// Mirrors the service state into the connection flags; restarts after errors.
 async fn watch_state(service: Arc<SyncService>) {
     let mut states = service.state();
-    #[cfg(target_os = "android")]
-    let mut first_run = true;
     while let Some(state) = states.next().await {
         tracing::debug!("sync state: {state:?}");
         match state {
             State::Running => {
                 crate::DISCONNECTED.store(false, Ordering::Relaxed);
-                // Register for push once the server is reachable, off the startup path.
-                #[cfg(target_os = "android")]
-                if std::mem::take(&mut first_run) {
-                    tokio::spawn(register_pusher());
-                }
             }
             State::Offline => crate::DISCONNECTED.store(true, Ordering::Relaxed),
             State::Error(e) => {

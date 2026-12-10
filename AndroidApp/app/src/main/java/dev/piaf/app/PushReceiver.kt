@@ -221,7 +221,7 @@ class PushReceiver : PushService() {
             rooms.forEach { RoomNotifications.cancel(context, account, it) }
         }
 
-        /** Registers the accounts' push instances. Called from Rust once syncing (a new account). */
+        /** Registers the accounts' push instances. Called from Rust after the first sync response of each start. */
         @JvmStatic
         fun registerAccounts(context: Context) = Accounts.registerPush(context)
 

@@ -67,9 +67,13 @@ class MainActivity : NativeActivity() {
 
         RoomNotifications.ensureChannel(this)
         requestNotificationPermission()
+        // The app registers after its first sync response (`sync.rs`); here only
+        // when the distributor is new: its answer, handled on the main thread,
+        // delayed the first frame by ~25 ms.
+        val newDistributor = UnifiedPush.getAckDistributor(this) == null
         UnifiedPush.tryUseCurrentOrDefaultDistributor(this) { success ->
             if (success) {
-                Accounts.registerPush(this)
+                if (newDistributor) Accounts.registerPush(this)
                 BackgroundSyncService.disable(this)
             } else {
                 // No distributor: stay connected instead (permanent notification).

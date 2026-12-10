@@ -10,6 +10,11 @@ The Rust HTTP client (`src/android/tls.rs`) checks server certificates with:
   built-in blocklist of compromised keys. CA distrust comes with Android's
   Conscrypt/CA store updates.
 - **No online revocation check** (OCSP / CRL download).
+- **Trusted chains are reused for 10 minutes** (same host, byte-identical
+  chain): the first requests of a start open several connections at once,
+  each one checked the same chain in Java. A certificate that expires, or a
+  CA distrusted by a system update, within those 10 minutes stays accepted
+  until the entry ages out.
 
 ### Why no revocation check
 

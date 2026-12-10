@@ -8,8 +8,8 @@
 //! thread (before, blocked handshakes held every worker and even store reads
 //! waited for the network).
 
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use jni::objects::{GlobalRef, JClass, JObject, JValue};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -127,6 +127,52 @@ fn verify_chain(chain: &[&CertificateDer<'_>], host: &str) -> Option<i32> {
     }
 }
 
+/// How long a chain Android trusted is taken again without asking it.
+const TRUST_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// A chain Android trusted for `host`, and when.
+struct Trusted {
+    host: String,
+    chain: Vec<Vec<u8>>,
+    at: Instant,
+}
+
+/// Chains trusted in the last [`TRUST_TTL`]. The first requests of a start
+/// (sync, account data, profile, pusher, media) each open a connection, and
+/// each handshake checked the same chain in Java: 8-9 checks at once,
+/// contending for the trust manager's lock (measured on a release build:
+/// 100-360 ms of threads blocked, against one ~30-50 ms check with this).
+static TRUSTED_CHAINS: Mutex<Vec<Trusted>> = Mutex::new(Vec::new());
+
+/// [`verify_chain`], unless this chain was trusted for `host` lately. Checks
+/// run one at a time: concurrent handshakes wait for the first one's answer
+/// instead of checking the same chain again.
+fn check(chain: &[&CertificateDer<'_>], host: &str) -> Option<i32> {
+    let mut trusted = TRUSTED_CHAINS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    trusted.retain(|t| t.at.elapsed() < TRUST_TTL);
+    let same = |t: &Trusted| {
+        t.host == host
+            && t.chain
+                .iter()
+                .map(Vec::as_slice)
+                .eq(chain.iter().map(|c| c.as_ref()))
+    };
+    if trusted.iter().any(same) {
+        return Some(TRUSTED);
+    }
+    let status = verify_chain(chain, host);
+    if status == Some(TRUSTED) {
+        trusted.push(Trusted {
+            host: host.to_string(),
+            chain: chain.iter().map(|c| c.to_vec()).collect(),
+            at: Instant::now(),
+        });
+    }
+    status
+}
+
 #[derive(Debug)]
 struct AndroidVerifier(Arc<CryptoProvider>);
 
@@ -144,7 +190,7 @@ impl ServerCertVerifier for AndroidVerifier {
         let chain: Vec<_> = std::iter::once(end_entity).chain(intermediates).collect();
         let host = server_name.to_str();
         let host = host.strip_suffix('.').unwrap_or(&host);
-        let error = match blocking(|| verify_chain(&chain, host)) {
+        let error = match blocking(|| check(&chain, host)) {
             Some(TRUSTED) => return Ok(ServerCertVerified::assertion()),
             Some(EXPIRED) => CertificateError::Expired,
             Some(NOT_YET_VALID) => CertificateError::NotValidYet,

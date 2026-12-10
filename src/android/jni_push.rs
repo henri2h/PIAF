@@ -111,6 +111,11 @@ pub unsafe extern "C" fn Java_dev_piaf_app_PushReceiver_00024NativeBridge_native
     };
     super::runtime().spawn(async move {
         crate::utils::push::persist_endpoint(&dir, &endpoint).await;
+        // The distributor answers each registration with the endpoint, most
+        // often the same: no need to open another account's client for it.
+        if crate::utils::push::is_registered(&dir, &endpoint).await {
+            return;
+        }
         if let Some(client) = crate::utils::matrix::account_client(&account).await {
             crate::utils::push::register_pusher(&client, &dir, &endpoint).await;
         }
